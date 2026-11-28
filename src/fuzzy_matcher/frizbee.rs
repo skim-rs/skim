@@ -64,15 +64,35 @@ impl FrizbeeMatcher {
     }
 }
 
+/// Converts frizbee's byte offsets (in ascending order) to char indices, one per char.
+fn char_indices(choice: &str, bytes: impl Iterator<Item = usize>) -> MatchIndices {
+    if choice.is_ascii() {
+        return bytes.collect();
+    }
+    let mut starts = choice.char_indices().map(|(start, _)| start).enumerate().peekable();
+    let mut current = 0;
+    let mut indices = MatchIndices::new();
+    for byte in bytes {
+        while let Some(&(index, start)) = starts.peek()
+            && start <= byte
+        {
+            current = index;
+            starts.next();
+        }
+        if indices.last() != Some(&current) {
+            indices.push(current);
+        }
+    }
+    indices
+}
+
 impl FuzzyMatcher for FrizbeeMatcher {
     fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
         self.with_matcher(pattern, |m| {
-            m.match_one_indices(choice, 0).map(|mut hit| {
-                hit.indices.reverse();
-                (
-                    hit.score.into(),
-                    hit.indices.into_iter().map(|index| index as usize).collect(),
-                )
+            m.match_one_indices(choice, 0).map(|hit| {
+                // frizbee gives the indices in reverse order.
+                let bytes = hit.indices.iter().rev().map(|&index| index as usize);
+                (hit.score.into(), char_indices(choice, bytes))
             })
         })
     }
@@ -86,6 +106,15 @@ impl FuzzyMatcher for FrizbeeMatcher {
     /// frizbee's SIMD scorer is not faster than its indices path, and frizbee
     /// gives no begin column.
     fn fuzzy_match_range(&self, choice: &str, pattern: &str) -> Option<(i64, usize, usize)> {
+        if !choice.is_ascii() {
+            return self.fuzzy_indices(choice, pattern).map(|(score, idx)| {
+                (
+                    score,
+                    idx.first().copied().unwrap_or(0),
+                    idx.last().copied().unwrap_or(0),
+                )
+            });
+        }
         self.with_matcher(pattern, |m| {
             m.match_one_indices(choice, 0).map(|hit| {
                 // frizbee gives the indices in reverse order.
@@ -190,6 +219,15 @@ mod tests {
                 assert_eq!(m.fuzzy_match_range(choice, pattern), expected, "{choice} {pattern}");
             }
         }
+    }
+
+    /// frizbee gives byte offsets: they must become char indices, one per char.
+    #[test]
+    fn indices_are_char_indices() {
+        let m = FrizbeeMatcher::default();
+        assert_eq!(m.fuzzy_indices("é", "é").map(|(_, idx)| idx), Some(vec![0]));
+        assert_eq!(m.fuzzy_indices("héllo", "lo").map(|(_, idx)| idx), Some(vec![3, 4]));
+        assert_eq!(m.fuzzy_match_range("héllo", "lo").map(|(_, b, e)| (b, e)), Some((3, 4)));
     }
 
     /// The thread-local matcher is reused: a new pattern or config must apply.

@@ -197,6 +197,10 @@ impl MatchEngine for FuzzyEngine {
     fn match_item(&self, item: &dyn SkimItem) -> Option<MatchResult> {
         let item_text = item.text();
         if self.query.is_empty() {
+            // An explicit empty list of ranges has no field to match.
+            if item.get_matching_ranges().is_some_and(<[_]>::is_empty) {
+                return None;
+            }
             return Some(MatchResult {
                 rank: self.rank(0, 0, 0, &item_text),
                 matched_range: MatchRange::CharRange(0, 0),
@@ -224,11 +228,15 @@ impl MatchEngine for FuzzyEngine {
     fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
         let item_text = item.text();
         if self.query.is_empty() {
-            return Some(self.rank(0, 0, 0, &item_text));
+            return (!item.get_matching_ranges().is_some_and(<[_]>::is_empty)).then(|| self.rank(0, 0, 0, &item_text));
         }
 
         let ((score, begin, end), offset) =
             Self::first_match(item, &item_text, |sub| self.matcher.fuzzy_match_range(sub, &self.query))?;
+        if (begin, end) == (0, 0) {
+            // A match at index 0 or a match with no indices (typos): only the indices tell.
+            return self.match_item(item).map(|result| result.rank);
+        }
         Some(self.rank(score, begin + offset, end + offset + 1, &item_text))
     }
 }
@@ -306,21 +314,31 @@ mod tests {
                 text: "xxfoobar".to_string(),
                 ranges: vec![(0, 0), (2, 8)],
             }),
+            Box::new(RangedItem {
+                text: "xxfoobar".to_string(),
+                ranges: vec![],
+            }),
+            Box::new("x".to_string()),
         ];
         let algorithms = [
             FuzzyAlgorithm::SkimV2,
             FuzzyAlgorithm::Clangd,
             FuzzyAlgorithm::Fzy,
             FuzzyAlgorithm::Arinae,
+            #[cfg(feature = "frizbee")]
+            FuzzyAlgorithm::Frizbee,
         ];
         for algo in algorithms {
-            for query in ["", "fb", "rs", "hw", "abc", "zzz"] {
-                let engine = FuzzyEngine::builder().query(query).algorithm(algo).build();
+            for (query, typos) in ["", "fb", "rs", "hw", "abc", "zzz", "a", "x"]
+                .into_iter()
+                .flat_map(|q| [(q, Typos::Disabled), (q, Typos::Fixed(1))])
+            {
+                let engine = FuzzyEngine::builder().query(query).algorithm(algo).typos(typos).build();
                 for item in &items {
                     assert_eq!(
                         engine.match_rank(item.as_ref()),
                         engine.match_item(item.as_ref()).map(|r| r.rank),
-                        "algo {algo:?} query {query:?} item {:?}",
+                        "algo {algo:?} query {query:?} typos {typos:?} item {:?}",
                         item.text()
                     );
                 }
