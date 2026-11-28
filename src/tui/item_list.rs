@@ -223,9 +223,12 @@ impl ItemList {
         self.all = processed.all;
         self.source = ItemSource::Pool(processed.pool);
         self.displayed_generation = Some(processed.generation);
+        if !same_generation {
+            self.sub_offset = 0;
+        }
         if added > 0 || self.all.is_some() {
             self.keep_focus_after_prepend(added);
-        } else if !same_generation || !self.no_sort {
+        } else if !self.no_sort {
             self.sub_offset = 0;
         }
         self.showing_stale_items = false;
@@ -739,7 +742,9 @@ impl SkimWidget for ItemList {
                 if rows >= available_rows {
                     break;
                 }
-                rows += this.item_row_count(idx);
+                // The renderer skips the first `sub_offset` lines of the top item.
+                let skipped = if idx == this.offset { this.sub_offset } else { 0 };
+                rows += this.item_row_count(idx).saturating_sub(skipped);
                 let Some(item) = this.get(idx) else { break };
                 let range = this
                     .highlights

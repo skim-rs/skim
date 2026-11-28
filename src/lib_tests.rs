@@ -101,6 +101,10 @@ fn as_any_downcasts_mutably() {
 /// option with a default of 1000 (ms). Catches a renumbering on update.
 #[test]
 fn allocator_purge_delay_is_set() {
+    // The override keeps the value of the environment.
+    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+        return;
+    }
     // SAFETY: plain FFI calls.
     let before = unsafe { crate::mi_option_get(crate::MI_OPTION_PURGE_DELAY) };
     // Another test in this process may have set it already.

@@ -208,6 +208,14 @@ impl Matcher {
         self
     }
 
+    /// Declares that the engine factory matches every item for the empty query,
+    /// with ranks that only differ by index.
+    #[must_use]
+    pub(crate) fn empty_query_matches_all(mut self, matches_all: bool) -> Self {
+        self.empty_query_matches_all = matches_all;
+        self
+    }
+
     /// Finalizes the builder and returns the configured Matcher.
     #[must_use]
     pub fn build(self) -> Self {
@@ -273,14 +281,12 @@ impl Matcher {
     #[must_use]
     pub fn from_options(options: &SkimOptions) -> Self {
         let (engine_factory, rank_builder) = Self::create_engine_factory_with_builder(options);
-        Matcher {
+        Matcher::builder(engine_factory)
+            .case(options.case)
+            .rank_builder(rank_builder)
             // Skim's factories use `MatchAllEngine` for it; the regex one does not.
-            empty_query_matches_all: !options.regex,
-            ..Matcher::builder(engine_factory)
-                .case(options.case)
-                .rank_builder(rank_builder)
-                .build()
-        }
+            .empty_query_matches_all(!options.regex)
+            .build()
     }
 
     /// Returns the case matching setting for this matcher.

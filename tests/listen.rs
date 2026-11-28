@@ -58,7 +58,11 @@ fn listen_remote_actions() -> io::Result<()> {
     );
 
     // Select y, move back to x, then accept. The output must use the selection.
-    send(&name, "up+select\ndown+accept(ctrl-a)")?;
+    sk_test!(@expand zellij;
+        send(&name, "up+select\ndown")?;
+        @capture[2]starts_with("> x");
+    );
+    send(&name, "accept(ctrl-a)")?;
     assert_eq!(zellij.output()?, ["ctrl-a", "y"]);
     Ok(())
 }

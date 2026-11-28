@@ -9,7 +9,7 @@ insta_test!(vanilla_basic, ["1", "2", "3"], &[]);
 #[test]
 fn matcher_wait_drains_remaining_items() -> eyre::Result<()> {
     let mut h = common::insta::enter_items(["first"], common::insta::parse_options(&[]))?;
-    // Reproduce the state after the reader finishes while an earlier batch is matching.
+    // The reader is done and the matcher is idle: an item added now is still matched.
     h.skim
         .app()
         .item_pool
