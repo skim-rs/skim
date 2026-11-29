@@ -320,7 +320,7 @@ impl SkimItem for DefaultSkimItem {
         self.hidden_ranges()
     }
 
-    fn display(&self, context: DisplayContext) -> Line<'_> {
+    fn display(&self, mut context: DisplayContext) -> Line<'_> {
         // If we have ANSI info, we need to handle ANSI codes properly and map matches
         if self.ansi_info().is_some() {
             // Parse the ANSI text using ansi-to-tui to get proper styled spans
@@ -339,9 +339,9 @@ impl SkimItem for DefaultSkimItem {
             let (all_spans, matches) = if let Some(hidden) = self.hidden_ranges() {
                 let (_, map) = project_visible_text(self.text().as_ref(), hidden);
                 let visible_spans = retain_visible_spans(all_spans, &map);
-                let matches = project_matches(&context.matches.unwrap_or_default(), &map);
+                let matches = project_matches(&context.matches.take().unwrap_or_default(), &map);
                 (visible_spans, matches)
-            } else if let Some(matches) = context.matches {
+            } else if let Some(matches) = context.matches.take() {
                 (all_spans, matches)
             } else {
                 return Line::from(all_spans);
@@ -354,7 +354,7 @@ impl SkimItem for DefaultSkimItem {
                 all_spans,
                 &matches,
                 |ansi| merge_styles(context.base_style, ansi),
-                |ansi, _| merge_styles(ansi, context.matched_style),
+                |ansi, group| merge_styles(ansi, context.matched_style_for(group)),
             )
         } else if let Some(hidden) = self.hidden_ranges() {
             // Non-ANSI hidden path: remove the hidden characters and remap the match
@@ -365,7 +365,7 @@ impl SkimItem for DefaultSkimItem {
                 matches: Some(project_matches(&context.matches.unwrap_or_default(), &map)),
                 container_width: context.container_width,
                 base_style: context.base_style,
-                matched_style: context.matched_style,
+                matched_styles: context.matched_styles,
             }
             .to_line(Cow::Owned(visible))
         } else {

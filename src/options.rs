@@ -424,6 +424,7 @@ pub struct SkimOptions {
     /// Set color theme
     ///
     /// Format: [BASE][,COLOR:ANSI[:ATTR1:ATTR2:..]]
+    /// `hl` and `hl+` accept a `/`-separated list of colors, one per query term
     /// See [THEME] section for details
     ///
     /// Repeated --color options are merged in order, so a later value

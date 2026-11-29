@@ -162,7 +162,7 @@ fn test_ansi_matching_and_display() {
         matches: Some(MatchRange::from_char_range(6..10)),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().fg(Color::Yellow),
+        matched_styles: [Style::default().fg(Color::Yellow)].into(),
     };
 
     // display() should map the match positions back to the original ANSI text
@@ -200,7 +200,7 @@ fn test_ansi_char_indices_mapping() {
         matches: Some(MatchRange::from_char_indices([1, 2])),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().fg(Color::Yellow),
+        matched_styles: [Style::default().fg(Color::Yellow)].into(),
     };
 
     // display() should map these to positions 6,7 in original text
@@ -267,7 +267,7 @@ fn test_highlighting_applied() {
         matches: Some(MatchRange::from_char_indices([0])),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
     };
 
     let line = item.display(context);
@@ -305,7 +305,7 @@ fn test_char_range_highlighting() {
         matches: Some(MatchRange::from_char_range(1..3)),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
     };
 
     let line = item.display(context);
@@ -345,7 +345,7 @@ fn test_byte_range_highlighting() {
         matches: Some(MatchRange::from_byte_range("green", 1..3)),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
     };
 
     let line = item.display(context);
@@ -480,7 +480,7 @@ fn test_display_ansi_item_with_no_matches() {
         matches: None,
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default(),
+        matched_styles: [Style::default()].into(),
     };
     let line = item.display(context);
     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect::<String>();
@@ -561,7 +561,7 @@ fn test_hidden_field_removed_from_display() {
         matches: None,
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default(),
+        matched_styles: [Style::default()].into(),
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -585,7 +585,7 @@ fn test_hidden_field_match_not_highlighted() {
         matches: Some(MatchRange::from_char_indices([6, 7, 8])),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -617,7 +617,7 @@ fn test_hidden_field_preserves_ansi_colors() {
         matches: None,
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default(),
+        matched_styles: [Style::default()].into(),
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -649,7 +649,7 @@ fn test_hidden_field_ansi_highlight_remapped() {
         matches: Some(MatchRange::from_char_indices([4, 5, 6])),
         container_width: 80,
         base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();

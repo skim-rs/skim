@@ -198,7 +198,7 @@ fn wrapped_content_expands_tabs_across_spans_and_multiline_sub_lines() {
             let line = renderer.content_line(&item, Some(&range), text, &state, 0, 3);
             assert_eq!(line_text(&line), expected);
             if is_first {
-                assert_eq!(line.spans[0].style, theme.current_match);
+                assert_eq!(line.spans[0].style, theme.current_match());
             }
         }
     }

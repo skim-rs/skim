@@ -1,0 +1,15 @@
+---
+source: tests/highlighting.rs
+description: "input: items [\"alpha beta gamma\"]\noptions: --color=hl:1/2,hl+:4:bold\nafter:\n  @type \"alp bet gam\""
+---
+(21, 0..1) ">" fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..5) "alp" fg=Indexed(4) bg=Indexed(236) mod=BOLD
+(21, 5..8) "ha " bg=Indexed(236)
+(21, 8..11) "bet" fg=Indexed(2) bg=Indexed(236) mod=BOLD
+(21, 11..13) "a " bg=Indexed(236)
+(21, 13..16) "gam" fg=Indexed(4) bg=Indexed(236) mod=BOLD
+(21, 16..18) "ma" bg=Indexed(236)
+(22, 0..5) "  1/1" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)

@@ -28,10 +28,10 @@ Available themes:
 
 Available color names:
     * normal (or empty string): normal text
-    * matched (or hl): matched text
+    * matched (or hl): matched text (accepts a list, see below)
     * current (or fg+): current line foreground
     * bg+: current line background (special case, always sets background)
-    * current_match (or hl+): matched text in current line
+    * current_match (or hl+): matched text in current line (accepts a list, see below)
     * query: query text
     * spinner: spinner character
     * info: info text (match count)
@@ -49,6 +49,18 @@ the color. For instance, `normal-fg` (or simply `fg`) will set the foreground no
 Color formats:
     * 0-255: ANSI terminal color
     * #rrggbb: 24-bit color
+    * a color name: black, red, green, yellow, blue, magenta, cyan, gray, darkgray,
+      lightred, lightgreen, lightyellow, lightblue, lightmagenta, lightcyan, white
+
+Per-term match colors:
+    `matched` and `current_match` accept a `/`-separated list of colors, each with its
+    own attrs. Each space-separated term of the query is highlighted with the next color
+    of the list, cycling when there are more terms than colors. For instance
+    `--color 'hl:magenta/green/blue,hl+:magenta:b/green:b/blue:b'`.
+    A single color applies to every entry of the list (`hl-bg:236` sets the background
+    of all of them). When `current_match` has fewer entries than `matched`, the missing
+    ones take the first `current_match` entry with the foreground of the matching
+    `matched` entry, and the other way around.
 
 Available attrs:
     * x | regular: resets the modifiers, use it before the others

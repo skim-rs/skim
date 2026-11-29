@@ -295,11 +295,7 @@ impl<'a> ItemRenderer<'a> {
             matches: matched_range.cloned(),
             container_width: self.container_width,
             base_style: self.base_style(is_current),
-            matched_style: if is_current {
-                self.theme.current_match
-            } else {
-                self.theme.matched
-            },
+            matched_styles: self.theme.matched_styles(is_current),
         });
 
         // In multiline mode the first rendered line must be clipped to the first text sub-line.

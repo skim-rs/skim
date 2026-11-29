@@ -6,6 +6,7 @@
 //! their sub-engines with [`FromIterator`], which tags the i-th result with group
 //! `i`. Renderers read it with [`MatchRange::spans`] or [`highlight`].
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use ratatui::style::Style;
@@ -141,19 +142,42 @@ impl FromIterator<MatchRange> for MatchRange {
         let Some(second) = ranges.next() else {
             return first;
         };
-        Self::from_grouped_chars(
-            [first, second]
-                .into_iter()
-                .chain(ranges)
-                .enumerate()
-                .flat_map(|(group, range)| {
-                    let group = u16::try_from(group).unwrap_or(u16::MAX);
-                    range
-                        .0
-                        .into_iter()
-                        .flat_map(move |s| (s.start..s.end).map(move |i| (i, group)))
-                }),
-        )
+        // Sweep over the span boundaries, keeping the groups covering the current position:
+        // each segment between two boundaries goes to the lowest of them.
+        let mut events: Vec<(usize, bool, u16)> = Vec::new();
+        for (group, range) in [first, second].into_iter().chain(ranges).enumerate() {
+            let group = u16::try_from(group).unwrap_or(u16::MAX);
+            for span in range.0 {
+                events.push((span.start, true, group));
+                events.push((span.end, false, group));
+            }
+        }
+        events.sort_unstable();
+
+        let mut active: BTreeMap<u16, usize> = BTreeMap::new();
+        let mut spans: Vec<MatchSpan> = Vec::new();
+        let mut events = events.into_iter().peekable();
+        while let Some(&(pos, _, _)) = events.peek() {
+            while let Some((_, is_start, group)) = events.next_if(|e| e.0 == pos) {
+                let count = active.entry(group).or_default();
+                if is_start {
+                    *count += 1;
+                } else {
+                    *count -= 1;
+                    if *count == 0 {
+                        active.remove(&group);
+                    }
+                }
+            }
+            let (Some((&group, _)), Some(&(end, _, _))) = (active.first_key_value(), events.peek()) else {
+                continue;
+            };
+            match spans.last_mut() {
+                Some(last) if last.end == pos && last.group == group => last.end = end,
+                _ => spans.push(MatchSpan { start: pos, end, group }),
+            }
+        }
+        Self(spans)
     }
 }
 

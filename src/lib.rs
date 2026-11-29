@@ -166,21 +166,44 @@ pub struct DisplayContext {
     pub container_width: usize,
     /// The base style to apply to non-matched portions
     pub base_style: Style,
-    /// The style to apply to matched portions
-    pub matched_style: Style,
+    /// The styles to apply to matched portions, one per query term: the chars matched by
+    /// the i-th term use `matched_styles[i % len]`. See [`DisplayContext::matched_style`].
+    pub matched_styles: Arc<[Style]>,
 }
 
 impl DisplayContext {
+    /// The style of the chars matched by the first query term.
+    #[must_use]
+    pub fn matched_style(&self) -> Style {
+        self.matched_styles.first().copied().unwrap_or_default()
+    }
+
+    /// Sets the style of the chars matched by the first query term, keeping the others.
+    pub fn set_matched_style(&mut self, style: Style) {
+        self.matched_styles = std::iter::once(style)
+            .chain(self.matched_styles.iter().skip(1).copied())
+            .collect();
+    }
+
+    /// The style of the chars matched by the query term `group`, cycling over
+    /// `matched_styles`.
+    #[must_use]
+    pub fn matched_style_for(&self, group: u16) -> Style {
+        match self.matched_styles.len() {
+            0 => Style::default(),
+            len => self.matched_styles[usize::from(group) % len],
+        }
+    }
+
     /// Converts the context and text into a styled `Line` with highlighted matches
     #[must_use]
-    pub fn to_line(self, cow: Cow<str>) -> Line {
+    pub fn to_line(mut self, cow: Cow<str>) -> Line {
         // Match style takes precedence, but inherits from the base style what it does not set
-        let matched = self.base_style.patch(self.matched_style);
         highlight(
             [Span::styled(cow, self.base_style)],
-            &self.matches.unwrap_or_default(),
+            &self.matches.take().unwrap_or_default(),
             |style| style,
-            |_, _| matched,
+            |style, group| style.patch(self.matched_style_for(group)),
         )
     }
 }

@@ -141,3 +141,32 @@ fn highlight_ignores_matches_past_the_text() {
     let got: Vec<_> = line.spans.iter().map(|s| (s.content.to_string(), s.style.fg)).collect();
     assert_eq!(got, vec![("a".into(), None), ("b".into(), Some(Color::Green))]);
 }
+
+#[test]
+fn collect_merges_long_ranges_without_expanding_them() {
+    let range: MatchRange = [
+        MatchRange::from_char_range(0..1_000_000),
+        MatchRange::from_char_range(0..1_000_000),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(range.spans(), &[span(0, 1_000_000, 0)]);
+}
+
+#[test]
+fn collect_handles_nested_and_adjacent_terms() {
+    // term 1 covers everything, terms 0 and 2 sit inside it; 3 is adjacent to the end
+    let range: MatchRange = [
+        MatchRange::from_char_range(2..4),
+        MatchRange::from_char_range(0..8),
+        MatchRange::from_char_indices([3, 4, 5]),
+        MatchRange::from_char_range(8..9),
+    ]
+    .into_iter()
+    .collect();
+    // term 2 (chars 3..6) is hidden by term 0 on char 3 and by term 1 on 4..6
+    assert_eq!(
+        range.spans(),
+        &[span(0, 2, 1), span(2, 4, 0), span(4, 8, 1), span(8, 9, 3)]
+    );
+}

@@ -271,6 +271,7 @@ Replace replstr with the selected item in commands
 Set color theme
 
 Format: [BASE][,COLOR:ANSI[:ATTR1:ATTR2:..]]
+`hl` and `hl+` accept a `/`\-separated list of colors, one per query term
 See [THEME] section for details
 
 Repeated \-\-color options are merged in order, so a later value
@@ -1314,13 +1315,13 @@ Available color names:
 .br
     * normal (or empty string): normal text
 .br
-    * matched (or hl): matched text
+    * matched (or hl): matched text (accepts a list, see below)
 .br
     * current (or fg+): current line foreground
 .br
     * bg+: current line background (special case, always sets background)
 .br
-    * current_match (or hl+): matched text in current line
+    * current_match (or hl+): matched text in current line (accepts a list, see below)
 .br
     * query: query text
 .br
@@ -1355,6 +1356,30 @@ Color formats:
     * 0\-255: ANSI terminal color
 .br
     * #rrggbb: 24\-bit color
+.br
+    * a color name: black, red, green, yellow, blue, magenta, cyan, gray, darkgray,
+.br
+      lightred, lightgreen, lightyellow, lightblue, lightmagenta, lightcyan, white
+.br
+
+.br
+Per\-term match colors:
+.br
+    `matched` and `current_match` accept a `/`\-separated list of colors, each with its
+.br
+    own attrs. Each space\-separated term of the query is highlighted with the next color
+.br
+    of the list, cycling when there are more terms than colors. For instance
+.br
+    `\-\-color \*(Aqhl:magenta/green/blue,hl+:magenta:b/green:b/blue:b\*(Aq`.
+.br
+    A single color applies to every entry of the list (`hl\-bg:236` sets the background
+.br
+    of all of them). When `current_match` has fewer entries than `matched`, the missing
+.br
+    ones take the first `current_match` entry with the foreground of the matching
+.br
+    `matched` entry, and the other way around.
 .br
 
 .br

@@ -21,14 +21,14 @@ fn ctx(matches: MatchRange) -> DisplayContext {
         matches: Some(matches),
         container_width: 80,
         base_style: Style::default(),
-        matched_style,
+        matched_styles: [matched_style].into(),
     }
 }
 
 #[test]
 fn to_line_char_indices_highlights_individual_chars() {
     let context = ctx(MatchRange::from_char_indices([0, 2]));
-    let matched = context.base_style.patch(context.matched_style);
+    let matched = context.base_style.patch(context.matched_style());
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
     assert_eq!(highlighted_text(&line, matched), "ac");
@@ -37,7 +37,7 @@ fn to_line_char_indices_highlights_individual_chars() {
 #[test]
 fn to_line_char_range_highlights_span() {
     let context = ctx(MatchRange::from_char_range(1..3));
-    let matched = context.base_style.patch(context.matched_style);
+    let matched = context.base_style.patch(context.matched_style());
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
     assert_eq!(highlighted_text(&line, matched), "bc");
@@ -46,7 +46,7 @@ fn to_line_char_range_highlights_span() {
 #[test]
 fn to_line_byte_range_highlights_span() {
     let context = ctx(MatchRange::from_byte_range("abcd", 1..3));
-    let matched = context.base_style.patch(context.matched_style);
+    let matched = context.base_style.patch(context.matched_style());
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
     assert_eq!(highlighted_text(&line, matched), "bc");
@@ -86,4 +86,51 @@ fn allocator_purge_delay_is_set() {
     assert!(before == 1000 || before == 10, "unexpected option value {before}");
     crate::set_allocator_purge_delay();
     assert_eq!(unsafe { crate::mi_option_get(crate::MI_OPTION_PURGE_DELAY) }, 10);
+}
+
+#[test]
+fn to_line_styles_each_term_with_its_own_style() {
+    let red = Style::default().fg(ratatui::style::Color::Red);
+    let blue = Style::default().fg(ratatui::style::Color::Blue);
+    let matches: MatchRange = [
+        MatchRange::from_char_range(0..1),
+        MatchRange::from_char_range(2..3),
+        MatchRange::from_char_range(4..5),
+    ]
+    .into_iter()
+    .collect();
+    let context = DisplayContext {
+        matches: Some(matches),
+        matched_styles: [red, blue].into(),
+        ..Default::default()
+    };
+    let line = context.to_line(Cow::Borrowed("abcde"));
+    let styled: Vec<(String, Style)> = line.spans.iter().map(|s| (s.content.to_string(), s.style)).collect();
+    // three terms over two styles: the third one cycles back to the first style
+    assert_eq!(
+        styled,
+        vec![
+            ("a".into(), red),
+            ("b".into(), Style::default()),
+            ("c".into(), blue),
+            ("d".into(), Style::default()),
+            ("e".into(), red),
+        ]
+    );
+}
+
+#[test]
+fn display_context_matched_style_accessors() {
+    let red = Style::default().fg(ratatui::style::Color::Red);
+    let blue = Style::default().fg(ratatui::style::Color::Blue);
+    let mut context = DisplayContext::default();
+    assert_eq!(context.matched_style(), Style::default());
+    assert_eq!(context.matched_style_for(3), Style::default());
+
+    context.set_matched_style(red);
+    assert_eq!(&*context.matched_styles, &[red]);
+    context.matched_styles = [red, blue].into();
+    context.set_matched_style(blue);
+    assert_eq!(&*context.matched_styles, &[blue, blue]);
+    assert_eq!(context.matched_style_for(1), blue);
 }
