@@ -361,11 +361,8 @@ impl SkimItem for DefaultSkimItem {
             // highlight positions into the visible coordinate space.
             let (visible, map) = project_visible_text(&self.text, hidden);
             DisplayContext {
-                score: context.score,
-                matches: Some(project_matches(&context.matches.unwrap_or_default(), &map)),
-                container_width: context.container_width,
-                base_style: context.base_style,
-                matched_styles: context.matched_styles,
+                matches: Some(project_matches(&context.matches.take().unwrap_or_default(), &map)),
+                ..context
             }
             .to_line(Cow::Owned(visible))
         } else {

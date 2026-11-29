@@ -160,9 +160,8 @@ fn test_ansi_matching_and_display() {
     let context = DisplayContext {
         score: 100,
         matches: Some(MatchRange::from_char_range(6..10)),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().fg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     // display() should map the match positions back to the original ANSI text
@@ -198,9 +197,8 @@ fn test_ansi_char_indices_mapping() {
     let context = DisplayContext {
         score: 100,
         matches: Some(MatchRange::from_char_indices([1, 2])),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().fg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     // display() should map these to positions 6,7 in original text
@@ -265,9 +263,8 @@ fn test_highlighting_applied() {
     let context = DisplayContext {
         score: 100,
         matches: Some(MatchRange::from_char_indices([0])),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -303,9 +300,8 @@ fn test_char_range_highlighting() {
     let context = DisplayContext {
         score: 100,
         matches: Some(MatchRange::from_char_range(1..3)),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -343,9 +339,8 @@ fn test_byte_range_highlighting() {
     let context = DisplayContext {
         score: 100,
         matches: Some(MatchRange::from_byte_range("green", 1..3)),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -468,20 +463,13 @@ fn test_matching_fields_with_ansi_uses_stripped_text() {
 #[test]
 fn test_display_ansi_item_with_no_matches() {
     use crate::{DisplayContext, SkimItem};
-    use ratatui::style::Style;
     use regex::Regex;
 
     // An ANSI-enabled item displayed with `matches: None` keeps the parsed
     // ANSI spans unchanged (the early return of the ANSI branch).
     let delimiter = Regex::new(r"\s+").unwrap();
     let item = DefaultSkimItem::new("\x1b[31mred\x1b[0m text", true, &[], &[], &delimiter);
-    let context = DisplayContext {
-        score: 0,
-        matches: None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_styles: [Style::default()].into(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect::<String>();
     assert!(text.contains("red"));
@@ -551,18 +539,11 @@ fn test_hidden_ranges_keep_text_searchable() {
 fn test_hidden_field_removed_from_display() {
     use crate::field::FieldRange;
     use crate::{DisplayContext, SkimItem};
-    use ratatui::style::Style;
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
     let item = DefaultSkimItem::new("apple RED 001", false, &[], &[], &delimiter)
         .hidden_fields(&[FieldRange::Single(2)], &delimiter);
-    let context = DisplayContext {
-        score: 0,
-        matches: None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_styles: [Style::default()].into(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     // The hidden field is gone from what is displayed, but the rest remains.
@@ -581,11 +562,9 @@ fn test_hidden_field_match_not_highlighted() {
         .hidden_fields(&[FieldRange::Single(2)], &delimiter);
     // Simulate a match on the hidden "RED" (chars 6,7,8 in the full text).
     let context = DisplayContext {
-        score: 0,
         matches: Some(MatchRange::from_char_indices([6, 7, 8])),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -598,7 +577,7 @@ fn test_hidden_field_match_not_highlighted() {
 fn test_hidden_field_preserves_ansi_colors() {
     use crate::field::FieldRange;
     use crate::{DisplayContext, SkimItem};
-    use ratatui::style::{Color, Style};
+    use ratatui::style::Color;
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
     // Two colored, space-separated fields: green "one" and red "two".
@@ -612,13 +591,7 @@ fn test_hidden_field_preserves_ansi_colors() {
     .hidden_fields(&[FieldRange::Single(1)], &delimiter); // hide the first (green) field
     // The hidden field is still part of the matchable text.
     assert_eq!(item.text(), "one two");
-    let context = DisplayContext {
-        score: 0,
-        matches: None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_styles: [Style::default()].into(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     // "one " (field 1 plus its trailing delimiter) is gone; "two" remains.
@@ -645,11 +618,9 @@ fn test_hidden_field_ansi_highlight_remapped() {
         .hidden_fields(&[FieldRange::Single(1)], &delimiter); // hide green "one"
     // Match "two" — chars 4,5,6 in the full stripped text "one two".
     let context = DisplayContext {
-        score: 0,
         matches: Some(MatchRange::from_char_indices([4, 5, 6])),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();

@@ -17,11 +17,9 @@ fn highlighted_text(line: &Line, matched: Style) -> String {
 fn ctx(matches: MatchRange) -> DisplayContext {
     let matched_style = Style::default().fg(ratatui::style::Color::Red);
     DisplayContext {
-        score: 0,
         matches: Some(matches),
-        container_width: 80,
-        base_style: Style::default(),
         matched_styles: [matched_style].into(),
+        ..Default::default()
     }
 }
 
@@ -133,4 +131,14 @@ fn display_context_matched_style_accessors() {
     context.set_matched_style(blue);
     assert_eq!(&*context.matched_styles, &[blue, blue]);
     assert_eq!(context.matched_style_for(1), blue);
+}
+
+#[test]
+fn display_context_default_values() {
+    let context = DisplayContext::default();
+    assert_eq!(context.score, 0);
+    assert!(context.matches.is_none());
+    assert_eq!(context.container_width, 80);
+    assert_eq!(context.base_style, Style::default());
+    assert_eq!(&*context.matched_styles, &[Style::default()]);
 }

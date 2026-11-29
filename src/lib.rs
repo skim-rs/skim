@@ -154,7 +154,7 @@ impl<T: Any> AsAny for T {
 
 //------------------------------------------------------------------------------
 // Display Context
-#[derive(Default, Clone)]
+#[derive(Clone)]
 /// Context information for displaying an item
 pub struct DisplayContext {
     /// The match score for this item
@@ -169,6 +169,19 @@ pub struct DisplayContext {
     /// The styles to apply to matched portions, one per query term: the chars matched by
     /// the i-th term use `matched_styles[i % len]`. See [`DisplayContext::matched_style`].
     pub matched_styles: Arc<[Style]>,
+}
+
+impl Default for DisplayContext {
+    /// No matches, a score of 0, a width of 80, and default base and matched styles.
+    fn default() -> Self {
+        Self {
+            score: 0,
+            matches: None,
+            container_width: 80,
+            base_style: Style::default(),
+            matched_styles: Arc::from([Style::default()]),
+        }
+    }
 }
 
 impl DisplayContext {
