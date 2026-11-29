@@ -65,3 +65,16 @@ insta_test!(split_match_or, ["a:bc", "x:yz", "z:ab"], &["--split-match", ":"], {
     @type "a:b | x:y";
     @snap;
 });
+
+// Spaces around the query delimiter do not matter: `readme:foo` and `readme: foo` give
+// the same results, and `foo` is only searched after the item delimiter (so
+// `foo/readme:bar` does not match). The terms keep their colors: `readme` 1, `foo` 2.
+insta_test!(split_match_space_after_delimiter, ["readme:foo.rs", "foo/readme:bar", "readme.md:src/foo", "notes:readme foo"], &["--split-match", ":", "--color=hl:1/2,hl+:3/4"], {
+    @type "readme:foo";
+    @snap;
+    @snap_color;
+    @ctrl 'u';
+    @type "readme: foo";
+    @snap;
+    @snap_color;
+});

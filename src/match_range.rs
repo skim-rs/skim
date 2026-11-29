@@ -129,33 +129,30 @@ impl MatchRange {
     pub fn map_chars(&self, f: impl Fn(usize) -> Option<usize>) -> Self {
         Self::from_grouped_chars(self.char_indices().filter_map(|(i, g)| Some((f(i)?, g))))
     }
-}
 
-/// Merges the results of the terms of a query: the i-th range gets group `i`.
-/// Where terms overlap, the lowest one wins.
-impl FromIterator<MatchRange> for MatchRange {
-    fn from_iter<I: IntoIterator<Item = MatchRange>>(iter: I) -> Self {
-        let mut ranges = iter.into_iter();
-        let Some(first) = ranges.next() else {
-            return Self::default();
-        };
-        let Some(second) = ranges.next() else {
-            return first;
-        };
+    /// Adds `n` to the group of every span.
+    #[must_use]
+    pub fn shift_groups(mut self, n: u16) -> Self {
+        for span in &mut self.0 {
+            span.group = span.group.saturating_add(n);
+        }
+        self
+    }
+
+    /// Builds from spans in any order, keeping their groups. Where spans overlap, the
+    /// lowest group wins; empty spans are ignored.
+    pub fn from_spans(spans: impl IntoIterator<Item = MatchSpan>) -> Self {
         // Sweep over the span boundaries, keeping the groups covering the current position:
         // each segment between two boundaries goes to the lowest of them.
         let mut events: Vec<(usize, bool, u16)> = Vec::new();
-        for (group, range) in [first, second].into_iter().chain(ranges).enumerate() {
-            let group = u16::try_from(group).unwrap_or(u16::MAX);
-            for span in range.0 {
-                events.push((span.start, true, group));
-                events.push((span.end, false, group));
-            }
+        for span in spans.into_iter().filter(|s| s.start < s.end) {
+            events.push((span.start, true, span.group));
+            events.push((span.end, false, span.group));
         }
         events.sort_unstable();
 
         let mut active: BTreeMap<u16, usize> = BTreeMap::new();
-        let mut spans: Vec<MatchSpan> = Vec::new();
+        let mut merged: Vec<MatchSpan> = Vec::new();
         let mut events = events.into_iter().peekable();
         while let Some(&(pos, _, _)) = events.peek() {
             while let Some((_, is_start, group)) = events.next_if(|e| e.0 == pos) {
@@ -172,12 +169,36 @@ impl FromIterator<MatchRange> for MatchRange {
             let (Some((&group, _)), Some(&(end, _, _))) = (active.first_key_value(), events.peek()) else {
                 continue;
             };
-            match spans.last_mut() {
+            match merged.last_mut() {
                 Some(last) if last.end == pos && last.group == group => last.end = end,
-                _ => spans.push(MatchSpan { start: pos, end, group }),
+                _ => merged.push(MatchSpan { start: pos, end, group }),
             }
         }
-        Self(spans)
+        Self(merged)
+    }
+}
+
+/// Merges the results of the terms of a query: the i-th range gets group `i`.
+/// Where terms overlap, the lowest one wins.
+impl FromIterator<MatchRange> for MatchRange {
+    fn from_iter<I: IntoIterator<Item = MatchRange>>(iter: I) -> Self {
+        let mut ranges = iter.into_iter();
+        let Some(first) = ranges.next() else {
+            return Self::default();
+        };
+        let Some(second) = ranges.next() else {
+            return first;
+        };
+        Self::from_spans(
+            [first, second]
+                .into_iter()
+                .chain(ranges)
+                .enumerate()
+                .flat_map(|(group, range)| {
+                    let group = u16::try_from(group).unwrap_or(u16::MAX);
+                    range.0.into_iter().map(move |span| MatchSpan { group, ..span })
+                }),
+        )
     }
 }
 

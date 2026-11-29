@@ -177,31 +177,47 @@ impl AndOrEngineFactory {
         if query.trim().is_empty() {
             return self.inner.create_engine_with_case(query, case);
         }
-        let and_engines = RE_OR_WITH_SPACES
+        Self::engine_from_terms(&*self.inner, &Self::and_terms(query), case)
+    }
+
+    /// The space-separated AND terms of `query`, OR groups being kept whole (`a|b`).
+    ///
+    /// Escaped spaces (`\ `) stay masked: pass the terms to [`Self::engine_from_terms`].
+    pub(crate) fn and_terms(query: &str) -> Vec<String> {
+        RE_OR_WITH_SPACES
             .replace_all(&Self::mask_escape_space(query), "|")
             .split(' ')
-            .filter_map(|and_term| {
-                if and_term.is_empty() {
-                    return None;
-                }
+            .filter(|term| !term.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    /// Builds the engine matching every term of `terms` (from [`Self::and_terms`]) with
+    /// `inner`. The highlight of the i-th term gets group `i`. No terms match everything.
+    pub(crate) fn engine_from_terms(
+        inner: &dyn MatchEngineFactory,
+        terms: &[String],
+        case: CaseMatching,
+    ) -> Box<dyn MatchEngine> {
+        if terms.is_empty() {
+            return inner.create_engine_with_case("", case);
+        }
+        let and_engines = terms
+            .iter()
+            .map(|and_term| {
                 let or_engines = and_term
                     .split('|')
-                    .filter_map(|term| {
-                        if term.is_empty() {
-                            return None;
-                        }
+                    .filter(|term| !term.is_empty())
+                    .map(|term| {
                         debug!("Creating Or engine for {term}");
-                        Some(
-                            self.inner
-                                .create_engine_with_case(&Self::unmask_escape_space(term), case),
-                        )
+                        inner.create_engine_with_case(&Self::unmask_escape_space(term), case)
                     })
                     .collect::<Vec<_>>();
                 debug!("Building or matcher engine from Ors");
                 if or_engines.len() == 1 {
-                    return Some(or_engines.into_iter().next().unwrap());
+                    return or_engines.into_iter().next().unwrap();
                 }
-                Some(Box::new(OrEngine::builder().engines(or_engines).build()) as Box<dyn MatchEngine>)
+                Box::new(OrEngine::builder().engines(or_engines).build()) as Box<dyn MatchEngine>
             })
             .collect();
         debug!("Creating and matcher engine from Ors");

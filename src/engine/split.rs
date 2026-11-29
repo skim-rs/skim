@@ -3,7 +3,8 @@
 //! This engine splits both the query and item text on a delimiter character, then matches
 //! the query parts against the corresponding item parts.
 
-use crate::{MatchEngine, MatchEngineFactory, MatchResult, Rank, SkimItem};
+use crate::engine::factory::AndOrEngineFactory;
+use crate::{CaseMatching, MatchEngine, MatchEngineFactory, MatchRange, MatchResult, Rank, SkimItem};
 use std::fmt::{Display, Error, Formatter};
 
 /// Engine that matches by splitting query and item on a delimiter
@@ -14,16 +15,29 @@ pub struct SplitMatchEngine {
     after_engine: Box<dyn MatchEngine>,
     /// The delimiter character used for splitting
     delimiter: char,
+    /// Added to the highlight groups of the "after" part: the number of query terms of the
+    /// "before" part, so that groups follow the order of the terms in the query
+    after_group_offset: u16,
 }
 
 impl SplitMatchEngine {
-    /// Creates a new split match engine
+    /// Creates a new split match engine. The "before" part counts as one query term: see
+    /// [`SplitMatchEngine::after_group_offset`].
     pub fn new(before_engine: Box<dyn MatchEngine>, after_engine: Box<dyn MatchEngine>, delimiter: char) -> Self {
         Self {
             before_engine,
             after_engine,
             delimiter,
+            after_group_offset: 1,
         }
+    }
+
+    /// Sets the number of query terms matched by the "before" engine: the highlight groups
+    /// of the "after" part start there.
+    #[must_use]
+    pub fn after_group_offset(mut self, offset: u16) -> Self {
+        self.after_group_offset = offset;
+        self
     }
 
     /// Splits `text` on the first delimiter: returns (delimiter char index, before, after).
@@ -66,11 +80,20 @@ impl MatchEngine for SplitMatchEngine {
         // Combine the results - use rank from first result (like AndEngine does)
         let rank = before_result.rank;
 
-        // The "after" part starts after the delimiter. Each part gets its own group.
-        let offset = delimiter_char_idx + 1;
-        let matched_range = [before_result.matched_range, after_result.matched_range.offset(offset)]
-            .into_iter()
-            .collect();
+        // The "after" part starts after the delimiter, and its terms come after those of the
+        // "before" part in the query.
+        let after_range = after_result
+            .matched_range
+            .offset(delimiter_char_idx + 1)
+            .shift_groups(self.after_group_offset);
+        let matched_range = MatchRange::from_spans(
+            before_result
+                .matched_range
+                .spans()
+                .iter()
+                .chain(after_range.spans())
+                .copied(),
+        );
 
         Some(MatchResult { rank, matched_range })
     }
@@ -98,7 +121,14 @@ impl SkimItem for StringItem {
 //------------------------------------------------------------------------------
 // SplitMatchEngineFactory - wraps another factory and handles split matching
 
-/// Factory that handles split matching by wrapping another engine factory
+/// Factory that handles split matching by wrapping another engine factory.
+///
+/// It also parses AND (space) and OR (`|`) terms, like [`AndOrEngineFactory`]: the first
+/// delimiter of the query splits its terms in two. The terms before it match the part of
+/// the items before their first delimiter, the terms after it match the part after it, so
+/// `readme:foo`, `readme: foo` and `readme : foo` are the same query. Without a delimiter in
+/// the query, terms match whole items, and an OR alternative containing the delimiter
+/// (`a:b | x:y`) is split on its own.
 pub struct SplitMatchEngineFactory {
     inner: Box<dyn MatchEngineFactory>,
     delimiter: char,
@@ -115,21 +145,66 @@ impl SplitMatchEngineFactory {
 }
 
 impl MatchEngineFactory for SplitMatchEngineFactory {
-    fn create_engine_with_case(&self, query: &str, case: crate::CaseMatching) -> Box<dyn MatchEngine> {
-        // Check if the query contains the delimiter
-        if let Some(delimiter_pos) = query.find(self.delimiter) {
-            let query_before = &query[..delimiter_pos];
-            let query_after = &query[delimiter_pos + self.delimiter.len_utf8()..];
-
-            // Create engines for each part using the inner factory
-            let before_engine = self.inner.create_engine_with_case(query_before, case);
-            let after_engine = self.inner.create_engine_with_case(query_after, case);
-
-            Box::new(SplitMatchEngine::new(before_engine, after_engine, self.delimiter))
-        } else {
-            // No delimiter in query, pass through to inner factory
-            self.inner.create_engine_with_case(query, case)
+    fn create_engine_with_case(&self, query: &str, case: CaseMatching) -> Box<dyn MatchEngine> {
+        if query.trim().is_empty() {
+            return self.inner.create_engine_with_case(query, case);
         }
+        let terms = AndOrEngineFactory::and_terms(query);
+        let split_term = terms
+            .iter()
+            .position(|term| !term.contains('|') && term.contains(self.delimiter));
+        let Some(split_term) = split_term else {
+            let factory = TermSplitFactory {
+                inner: &*self.inner,
+                delimiter: self.delimiter,
+            };
+            return AndOrEngineFactory::engine_from_terms(&factory, &terms, case);
+        };
+
+        // Terms before the delimiter, then the ones after it
+        let (head, tail) = terms[split_term].split_once(self.delimiter).unwrap_or_default();
+        let before: Vec<String> = terms[..split_term]
+            .iter()
+            .cloned()
+            .chain((!head.is_empty()).then(|| head.to_string()))
+            .collect();
+        let after: Vec<String> = (!tail.is_empty())
+            .then(|| tail.to_string())
+            .into_iter()
+            .chain(terms[split_term + 1..].iter().cloned())
+            .collect();
+        debug!("Split match: {before:?} {} {after:?}", self.delimiter);
+
+        Box::new(
+            SplitMatchEngine::new(
+                AndOrEngineFactory::engine_from_terms(&*self.inner, &before, case),
+                AndOrEngineFactory::engine_from_terms(&*self.inner, &after, case),
+                self.delimiter,
+            )
+            .after_group_offset(u16::try_from(before.len()).unwrap_or(u16::MAX)),
+        )
+    }
+}
+
+/// Splits a single query term (an OR alternative) on the delimiter, or passes it through.
+struct TermSplitFactory<'a> {
+    inner: &'a dyn MatchEngineFactory,
+    delimiter: char,
+}
+
+impl MatchEngineFactory for TermSplitFactory<'_> {
+    fn create_engine_with_case(&self, query: &str, case: CaseMatching) -> Box<dyn MatchEngine> {
+        let Some((before, after)) = query.split_once(self.delimiter) else {
+            return self.inner.create_engine_with_case(query, case);
+        };
+        Box::new(
+            SplitMatchEngine::new(
+                self.inner.create_engine_with_case(before, case),
+                self.inner.create_engine_with_case(after, case),
+                self.delimiter,
+            )
+            .after_group_offset(u16::from(!before.is_empty())),
+        )
     }
 }
 
@@ -234,5 +309,69 @@ mod tests {
         let engine = factory.create_engine_with_case("ab:cd", crate::CaseMatching::Smart);
         assert!(engine.match_item(&"ab:cd".to_string()).is_some());
         assert!(engine.match_item(&"ab:xy".to_string()).is_none());
+    }
+
+    fn split_factory() -> SplitMatchEngineFactory {
+        SplitMatchEngineFactory::new(ExactOrFuzzyEngineFactory::builder().build(), ':')
+    }
+
+    /// (rank, highlighted chars with their group) of `query` on `item`.
+    fn matched(query: &str, item: &str) -> Option<(Rank, Vec<(usize, u16)>)> {
+        let engine = split_factory().create_engine_with_case(query, CaseMatching::Smart);
+        let rank = engine.match_rank(&item.to_string());
+        let result = engine.match_item(&item.to_string());
+        assert_eq!(
+            rank,
+            result.as_ref().map(|r| r.rank),
+            "match_rank != match_item for {query:?}"
+        );
+        result.map(|r| (r.rank, r.matched_range.char_indices().collect()))
+    }
+
+    #[test]
+    fn spaces_around_the_query_delimiter_do_not_matter() {
+        let items = [
+            "readme:foo.rs",
+            "foo/readme:bar",
+            "readme.md:src/foo",
+            "notes:readme foo",
+            "nodelim",
+        ];
+        for item in items {
+            let expected = matched("readme:foo", item);
+            for query in ["readme: foo", "readme :foo", "readme : foo", " readme:  foo "] {
+                assert_eq!(matched(query, item), expected, "{query:?} on {item:?}");
+            }
+        }
+        // `foo` must match after the delimiter, even when the query has a space
+        assert!(matched("readme: foo", "foo/readme:bar").is_none());
+        assert!(matched("readme: foo", "readme.md:src/foo").is_some());
+    }
+
+    #[test]
+    fn highlight_groups_follow_the_query_terms() {
+        // a, b before the delimiter, c, d after it
+        let (_, chars) = matched("a b:c d", "xa yb:zc wd").unwrap();
+        assert_eq!(chars, vec![(1, 0), (4, 1), (7, 2), (10, 3)]);
+        let (_, chars) = matched("a b : c d", "xa yb:zc wd").unwrap();
+        assert_eq!(chars, vec![(1, 0), (4, 1), (7, 2), (10, 3)]);
+        // nothing before the delimiter: the first term after it gets group 0
+        let (_, chars) = matched(":c d", "xa yb:zc wd").unwrap();
+        assert_eq!(chars, vec![(7, 0), (10, 1)]);
+    }
+
+    #[test]
+    fn terms_match_whole_items_without_a_query_delimiter() {
+        assert!(matched("foo", "baz:foo").is_some());
+        assert!(matched("baz foo", "baz:foo").is_some());
+    }
+
+    #[test]
+    fn or_alternatives_with_the_delimiter_are_split_on_their_own() {
+        let (_, chars) = matched("a:b | x:y", "x:yz").unwrap();
+        assert_eq!(chars, vec![(0, 0), (2, 1)]);
+        assert!(matched("a:b | x:y", "y:x").is_none());
+        // an OR group does not split the other terms
+        assert!(matched("a:b|x:y z", "x:y z").is_some());
     }
 }

@@ -314,6 +314,9 @@ pub struct SkimOptions {
     ///
     /// Split matching runs the matcher in splits: `foo:bar` will match all items matching `foo`, then
     /// `:`, then `bar` if the delimiter is present, or match normally if not.
+    /// All the terms before the first delimiter of the query match the part of the items before
+    /// their first delimiter, the terms after it match the rest: `readme:foo`, `readme: foo` and
+    /// `readme : foo` are the same query.
     #[cfg_attr(
         feature = "cli",
         arg(

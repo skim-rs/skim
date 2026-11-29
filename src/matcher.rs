@@ -249,15 +249,13 @@ impl Matcher {
                 .rank_builder(rank_builder.clone())
                 .build();
 
-            let mut factory: Box<dyn MatchEngineFactory> = Box::new(fuzzy_engine_factory);
-
-            // If split_match is enabled, wrap the fuzzy factory with SplitMatchEngineFactory
-            if let Some(delimiter) = options.split_match {
-                factory = Box::new(SplitMatchEngineFactory::new(factory, delimiter));
-            }
-
-            // Wrap with AndOrEngineFactory so that queries like "foo:bar baz:qux" work
-            factory = Box::new(AndOrEngineFactory::new(factory));
+            // Parse AND (space) and OR (`|`) terms. With split_match, the query delimiter
+            // splits these terms between the two parts of the items.
+            let mut factory: Box<dyn MatchEngineFactory> = if let Some(delimiter) = options.split_match {
+                Box::new(SplitMatchEngineFactory::new(fuzzy_engine_factory, delimiter))
+            } else {
+                Box::new(AndOrEngineFactory::new(fuzzy_engine_factory))
+            };
 
             // Wrap with NormalizedEngineFactory if normalization is requested
             if options.normalize {
