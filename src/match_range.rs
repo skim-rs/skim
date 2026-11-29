@@ -130,13 +130,13 @@ impl MatchRange {
         Self::from_grouped_chars(self.char_indices().filter_map(|(i, g)| Some((f(i)?, g))))
     }
 
-    /// Adds `n` to the group of every span.
+    /// Replaces the group of every span by `f(group)`.
     #[must_use]
-    pub fn shift_groups(mut self, n: u16) -> Self {
-        for span in &mut self.0 {
-            span.group = span.group.saturating_add(n);
-        }
-        self
+    pub fn map_groups(self, f: impl Fn(u16) -> u16) -> Self {
+        Self::from_spans(self.0.into_iter().map(|span| MatchSpan {
+            group: f(span.group),
+            ..span
+        }))
     }
 
     /// Builds from spans in any order, keeping their groups. Where spans overlap, the

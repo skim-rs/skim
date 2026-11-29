@@ -15,28 +15,42 @@ pub struct SplitMatchEngine {
     after_engine: Box<dyn MatchEngine>,
     /// The delimiter character used for splitting
     delimiter: char,
-    /// Added to the highlight groups of the "after" part: the number of query terms of the
-    /// "before" part, so that groups follow the order of the terms in the query
-    after_group_offset: u16,
+    /// Highlight group of each group of the "before" engine
+    before_groups: Vec<u16>,
+    /// Highlight group of each group of the "after" engine
+    after_groups: Vec<u16>,
+    /// Engines that must also match, against the whole item, with their highlight group
+    whole_item: Vec<(Box<dyn MatchEngine>, u16)>,
 }
 
 impl SplitMatchEngine {
-    /// Creates a new split match engine. The "before" part counts as one query term: see
-    /// [`SplitMatchEngine::after_group_offset`].
+    /// Creates a new split match engine. The "before" part is highlighted with group 0 and
+    /// the "after" part with group 1: see [`SplitMatchEngine::groups`].
     pub fn new(before_engine: Box<dyn MatchEngine>, after_engine: Box<dyn MatchEngine>, delimiter: char) -> Self {
         Self {
             before_engine,
             after_engine,
             delimiter,
-            after_group_offset: 1,
+            before_groups: vec![0],
+            after_groups: vec![1],
+            whole_item: Vec::new(),
         }
     }
 
-    /// Sets the number of query terms matched by the "before" engine: the highlight groups
-    /// of the "after" part start there.
+    /// Sets the highlight groups of the parts: the i-th group of the "before" (or "after")
+    /// engine is highlighted with `before[i]` (or `after[i]`). Missing entries keep `i`.
     #[must_use]
-    pub fn after_group_offset(mut self, offset: u16) -> Self {
-        self.after_group_offset = offset;
+    pub fn groups(mut self, before: Vec<u16>, after: Vec<u16>) -> Self {
+        self.before_groups = before;
+        self.after_groups = after;
+        self
+    }
+
+    /// Adds an engine that must also match, against the whole item. Its matches are
+    /// highlighted with `group`.
+    #[must_use]
+    pub fn whole_item_term(mut self, engine: Box<dyn MatchEngine>, group: u16) -> Self {
+        self.whole_item.push((engine, group));
         self
     }
 
@@ -56,12 +70,20 @@ impl SplitMatchEngine {
     }
 }
 
+/// `map[group]`, or `group` past the end of `map`.
+fn map_group(map: &[u16], group: u16) -> u16 {
+    map.get(usize::from(group)).copied().unwrap_or(group)
+}
+
 impl MatchEngine for SplitMatchEngine {
     fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
         let text = item.text();
         let (_, text_before, text_after) = self.split(&text)?;
         let rank = self.before_engine.match_rank(&StringItem(text_before.to_string()))?;
         self.after_engine.match_rank(&StringItem(text_after.to_string()))?;
+        for (engine, _) in &self.whole_item {
+            engine.match_rank(item)?;
+        }
         Some(rank)
     }
 
@@ -76,23 +98,29 @@ impl MatchEngine for SplitMatchEngine {
         // Match both parts
         let before_result = self.before_engine.match_item(before_item)?;
         let after_result = self.after_engine.match_item(after_item)?;
+        let whole_item = self
+            .whole_item
+            .iter()
+            .map(|(engine, group)| Some(engine.match_item(item)?.matched_range.map_groups(|_| *group)))
+            .collect::<Option<Vec<_>>>()?;
 
         // Combine the results - use rank from first result (like AndEngine does)
         let rank = before_result.rank;
 
-        // The "after" part starts after the delimiter, and its terms come after those of the
-        // "before" part in the query.
+        // The "after" part starts after the delimiter. Each part's groups are mapped to the
+        // position of their term in the query.
+        let before_range = before_result
+            .matched_range
+            .map_groups(|g| map_group(&self.before_groups, g));
         let after_range = after_result
             .matched_range
             .offset(delimiter_char_idx + 1)
-            .shift_groups(self.after_group_offset);
+            .map_groups(|g| map_group(&self.after_groups, g));
         let matched_range = MatchRange::from_spans(
-            before_result
-                .matched_range
-                .spans()
-                .iter()
-                .chain(after_range.spans())
-                .copied(),
+            [&before_range, &after_range]
+                .into_iter()
+                .chain(&whole_item)
+                .flat_map(|range| range.spans().iter().copied()),
         );
 
         Some(MatchResult { rank, matched_range })
@@ -103,9 +131,13 @@ impl Display for SplitMatchEngine {
     fn fmt(&self, f: &mut Formatter) -> Result<(), Error> {
         write!(
             f,
-            "(Split[{}]: {} | {})",
+            "(Split[{}]: {} | {}",
             self.delimiter, self.before_engine, self.after_engine
-        )
+        )?;
+        for (engine, _) in &self.whole_item {
+            write!(f, ", whole item: {engine}")?;
+        }
+        write!(f, ")")
     }
 }
 
@@ -126,9 +158,9 @@ impl SkimItem for StringItem {
 /// It also parses AND (space) and OR (`|`) terms, like [`AndOrEngineFactory`]: the first
 /// delimiter of the query splits its terms in two. The terms before it match the part of
 /// the items before their first delimiter, the terms after it match the part after it, so
-/// `readme:foo`, `readme: foo` and `readme : foo` are the same query. Without a delimiter in
-/// the query, terms match whole items, and an OR alternative containing the delimiter
-/// (`a:b | x:y`) is split on its own.
+/// `readme:foo`, `readme: foo` and `readme : foo` are the same query. Terms match whole items
+/// when the query has no delimiter outside of OR groups, and an OR alternative containing
+/// the delimiter (`a:b | x:y`) is split on its own and matches whole items.
 pub struct SplitMatchEngineFactory {
     inner: Box<dyn MatchEngineFactory>,
     delimiter: char,
@@ -161,32 +193,59 @@ impl MatchEngineFactory for SplitMatchEngineFactory {
             return AndOrEngineFactory::engine_from_terms(&factory, &terms, case);
         };
 
-        // Terms before the delimiter, then the ones after it
+        // Each term gets the next highlight group, in query order. The terms before the
+        // delimiter match before the item delimiter, the ones after it after the item
+        // delimiter, and OR groups containing the delimiter (`a:b|x:y`) match whole items.
         let (head, tail) = terms[split_term].split_once(self.delimiter).unwrap_or_default();
-        let before: Vec<String> = terms[..split_term]
-            .iter()
-            .cloned()
-            .chain((!head.is_empty()).then(|| head.to_string()))
-            .collect();
-        let after: Vec<String> = (!tail.is_empty())
-            .then(|| tail.to_string())
-            .into_iter()
-            .chain(terms[split_term + 1..].iter().cloned())
-            .collect();
-        debug!("Split match: {before:?} {} {after:?}", self.delimiter);
+        let is_whole_item = |term: &str| term.contains('|') && term.contains(self.delimiter);
+        let mut groups = 0u16..;
+        let (mut before, mut after, mut whole) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, term) in terms.iter().enumerate() {
+            if i == split_term {
+                if !head.is_empty() {
+                    before.push((head.to_string(), groups.next().unwrap_or(u16::MAX)));
+                }
+                if !tail.is_empty() {
+                    after.push((tail.to_string(), groups.next().unwrap_or(u16::MAX)));
+                }
+                continue;
+            }
+            let group = groups.next().unwrap_or(u16::MAX);
+            if is_whole_item(term) {
+                whole.push((term.clone(), group));
+            } else if i < split_term {
+                before.push((term.clone(), group));
+            } else {
+                after.push((term.clone(), group));
+            }
+        }
+        debug!(
+            "Split match: {before:?} {} {after:?}, whole items: {whole:?}",
+            self.delimiter
+        );
 
-        Box::new(
-            SplitMatchEngine::new(
-                AndOrEngineFactory::engine_from_terms(&*self.inner, &before, case),
-                AndOrEngineFactory::engine_from_terms(&*self.inner, &after, case),
-                self.delimiter,
+        let side = |terms: &[(String, u16)]| {
+            let (terms, groups): (Vec<String>, Vec<u16>) = terms.iter().cloned().unzip();
+            (
+                AndOrEngineFactory::engine_from_terms(&*self.inner, &terms, case),
+                groups,
             )
-            .after_group_offset(u16::try_from(before.len()).unwrap_or(u16::MAX)),
-        )
+        };
+        let ((before_engine, before_groups), (after_engine, after_groups)) = (side(&before), side(&after));
+        let term_split = TermSplitFactory {
+            inner: &*self.inner,
+            delimiter: self.delimiter,
+        };
+        let mut engine =
+            SplitMatchEngine::new(before_engine, after_engine, self.delimiter).groups(before_groups, after_groups);
+        for (term, group) in whole {
+            engine = engine.whole_item_term(AndOrEngineFactory::engine_from_terms(&term_split, &[term], case), group);
+        }
+        Box::new(engine)
     }
 }
 
-/// Splits a single query term (an OR alternative) on the delimiter, or passes it through.
+/// Splits a single OR alternative on the delimiter, or passes it through.
 struct TermSplitFactory<'a> {
     inner: &'a dyn MatchEngineFactory,
     delimiter: char,
@@ -197,13 +256,14 @@ impl MatchEngineFactory for TermSplitFactory<'_> {
         let Some((before, after)) = query.split_once(self.delimiter) else {
             return self.inner.create_engine_with_case(query, case);
         };
+        // An OR group counts as one query term: both parts get the same highlight group
         Box::new(
             SplitMatchEngine::new(
                 self.inner.create_engine_with_case(before, case),
                 self.inner.create_engine_with_case(after, case),
                 self.delimiter,
             )
-            .after_group_offset(u16::from(!before.is_empty())),
+            .groups(vec![0], vec![0]),
         )
     }
 }
@@ -368,10 +428,33 @@ mod tests {
 
     #[test]
     fn or_alternatives_with_the_delimiter_are_split_on_their_own() {
+        // an OR group is one query term: both parts of the alternative share its group
         let (_, chars) = matched("a:b | x:y", "x:yz").unwrap();
-        assert_eq!(chars, vec![(0, 0), (2, 1)]);
+        assert_eq!(chars, vec![(0, 0), (2, 0)]);
         assert!(matched("a:b | x:y", "y:x").is_none());
         // an OR group does not split the other terms
         assert!(matched("a:b|x:y z", "x:y z").is_some());
+    }
+
+    #[test]
+    fn or_alternatives_with_the_delimiter_match_whole_items_next_to_a_split_term() {
+        // `a:b|x:y` matches the whole item (x before, y after its delimiter), while `z:w`
+        // splits the other terms: z before, w after. Groups follow the query order.
+        let (_, chars) = matched("a:b|x:y z:w", "xz:yw").unwrap();
+        assert_eq!(chars, vec![(0, 0), (1, 1), (3, 0), (4, 2)]);
+        assert!(matched("a:b|x:y z:w", "xz:wy").is_some());
+        assert!(matched("a:b|x:y z:w", "z:w").is_none());
+
+        let exact = SplitMatchEngineFactory::new(ExactOrFuzzyEngineFactory::builder().exact_mode(true).build(), ':');
+        let engine = exact.create_engine_with_case("a:b|x:y z:w", CaseMatching::Smart);
+        assert!(engine.match_item(&"xz:yw".to_string()).is_some());
+        assert!(engine.match_rank(&"xz:yw".to_string()).is_some());
+    }
+
+    #[test]
+    fn or_alternatives_keep_their_group_next_to_other_terms() {
+        // without a split term, the OR group is term 0 and `z` term 1
+        let (_, chars) = matched("a:b|x:y z", "x:yz").unwrap();
+        assert_eq!(chars, vec![(0, 0), (2, 0), (3, 1)]);
     }
 }

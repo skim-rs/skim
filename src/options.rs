@@ -316,7 +316,8 @@ pub struct SkimOptions {
     /// `:`, then `bar` if the delimiter is present, or match normally if not.
     /// All the terms before the first delimiter of the query match the part of the items before
     /// their first delimiter, the terms after it match the rest: `readme:foo`, `readme: foo` and
-    /// `readme : foo` are the same query.
+    /// `readme : foo` are the same query. In an OR group, each alternative containing the
+    /// delimiter is split on its own (`a:b | x:y`).
     #[cfg_attr(
         feature = "cli",
         arg(
