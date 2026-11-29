@@ -3,8 +3,7 @@
 //! This engine splits both the query and item text on a delimiter character, then matches
 //! the query parts against the corresponding item parts.
 
-use crate::fuzzy_matcher::MatchIndices;
-use crate::{MatchEngine, MatchEngineFactory, MatchRange, MatchResult, Rank, SkimItem};
+use crate::{MatchEngine, MatchEngineFactory, MatchResult, Rank, SkimItem};
 use std::fmt::{Display, Error, Formatter};
 
 /// Engine that matches by splitting query and item on a delimiter
@@ -67,45 +66,13 @@ impl MatchEngine for SplitMatchEngine {
         // Combine the results - use rank from first result (like AndEngine does)
         let rank = before_result.rank;
 
-        let mut combined_indices: MatchIndices = match before_result.matched_range {
-            MatchRange::Chars(indices) => indices,
-            MatchRange::CharRange(start, end) => (start..end).collect(),
-            MatchRange::ByteRange(start, end) => {
-                // Convert byte range to char indices for the before part
-                text_before
-                    .char_indices()
-                    .enumerate()
-                    .filter(|(_, (byte_idx, _))| *byte_idx >= start && *byte_idx < end)
-                    .map(|(char_idx, _)| char_idx)
-                    .collect()
-            }
-        };
-
-        // Offset for the "after" part: delimiter_char_idx + 1 (to skip the delimiter)
+        // The "after" part starts after the delimiter. Each part gets its own group.
         let offset = delimiter_char_idx + 1;
+        let matched_range = [before_result.matched_range, after_result.matched_range.offset(offset)]
+            .into_iter()
+            .collect();
 
-        let after_indices: MatchIndices = match after_result.matched_range {
-            MatchRange::Chars(indices) => indices.into_iter().map(|i| i + offset).collect(),
-            MatchRange::CharRange(start, end) => (start..end).map(|i| i + offset).collect(),
-            MatchRange::ByteRange(start, end) => {
-                // Convert byte range to char indices for the after part
-                text_after
-                    .char_indices()
-                    .enumerate()
-                    .filter(|(_, (byte_idx, _))| *byte_idx >= start && *byte_idx < end)
-                    .map(|(char_idx, _)| char_idx + offset)
-                    .collect()
-            }
-        };
-
-        combined_indices.extend(after_indices);
-        combined_indices.sort_unstable();
-        combined_indices.dedup();
-
-        Some(MatchResult {
-            rank,
-            matched_range: MatchRange::Chars(combined_indices),
-        })
+        Some(MatchResult { rank, matched_range })
     }
 }
 
@@ -170,6 +137,7 @@ impl MatchEngineFactory for SplitMatchEngineFactory {
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
     use super::*;
+    use crate::MatchRange;
     use crate::engine::exact::{ExactEngine, ExactMatchingParam};
     use crate::prelude::ExactOrFuzzyEngineFactory;
 
@@ -213,12 +181,17 @@ mod tests {
         // Before matches chars 0..2 of "ab"; after matches chars 0..2 of "cd"
         // which become 3..5 after the delimiter offset.
         let engine = SplitMatchEngine::new(
-            Box::new(StubEngine(MatchRange::CharRange(0, 2))),
-            Box::new(StubEngine(MatchRange::CharRange(0, 2))),
+            Box::new(StubEngine(MatchRange::from_char_range(0..2))),
+            Box::new(StubEngine(MatchRange::from_char_range(0..2))),
             ':',
         );
         let result = engine.match_item(&"ab:cd".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::Chars(vec![0, 1, 3, 4]));
+        // Each part is highlighted as its own term.
+        let expected: MatchRange = [MatchRange::from_char_range(0..2), MatchRange::from_char_range(3..5)]
+            .into_iter()
+            .collect();
+        assert_eq!(result.matched_range, expected);
+        assert_eq!(result.matched_range.spans()[1].group, 1);
     }
 
     #[test]
@@ -228,30 +201,16 @@ mod tests {
     }
 
     #[test]
-    fn byte_range_results_drop_chars_outside_range() {
-        // ByteRange(1, 2) over the three-char "abc"/"def" parts covers only the
-        // middle byte: 'a'/'d' (byte 0) fail the `>= start` check, 'c'/'f'
-        // (byte 2) fail the `< end` check, so only 'b'/'e' survive.
+    fn partial_results_are_offset_past_the_delimiter() {
         let engine = SplitMatchEngine::new(
-            Box::new(StubEngine(MatchRange::ByteRange(1, 2))),
-            Box::new(StubEngine(MatchRange::ByteRange(1, 2))),
+            Box::new(StubEngine(MatchRange::from_char_range(1..2))),
+            Box::new(StubEngine(MatchRange::from_char_range(1..2))),
             ':',
         );
         let result = engine.match_item(&"abc:def".to_string()).unwrap();
         // before: char 1 ('b'); after: char 1 of "def" offset past "abc:" → char 5 ('e').
-        assert_eq!(result.matched_range, MatchRange::Chars(vec![1, 5]));
-    }
-
-    #[test]
-    fn byte_range_results_include_chars_within_range() {
-        // ByteRange(0, 2) covers both chars of each part, so nothing is dropped.
-        let engine = SplitMatchEngine::new(
-            Box::new(StubEngine(MatchRange::ByteRange(0, 2))),
-            Box::new(StubEngine(MatchRange::ByteRange(0, 2))),
-            ':',
-        );
-        let result = engine.match_item(&"ab:cd".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::Chars(vec![0, 1, 3, 4]));
+        let chars: Vec<_> = result.matched_range.char_indices().collect();
+        assert_eq!(chars, vec![(1, 0), (5, 1)]);
     }
 
     #[test]

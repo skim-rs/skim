@@ -6,10 +6,8 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Error, Formatter};
 
-use crate::engine::util::{
-    map_byte_range_to_original, map_char_indices_to_original, normalize_with_byte_mapping, normalize_with_char_mapping,
-};
-use crate::{CaseMatching, MatchEngine, MatchEngineFactory, MatchRange, MatchResult, Rank, SkimItem};
+use crate::engine::util::normalize_with_char_mapping;
+use crate::{CaseMatching, MatchEngine, MatchEngineFactory, MatchResult, Rank, SkimItem};
 
 /// Engine that normalizes text before matching
 pub struct NormalizedEngine {
@@ -35,7 +33,6 @@ impl MatchEngine for NormalizedEngine {
 
         // Normalize the item text
         let (normalized_text, char_mapping) = normalize_with_char_mapping(&item_text);
-        let (_, byte_mapping) = normalize_with_byte_mapping(&item_text);
 
         // Create a wrapper item with normalized text
         let normalized_item: &dyn SkimItem = &NormalizedItem(normalized_text);
@@ -44,22 +41,7 @@ impl MatchEngine for NormalizedEngine {
         let mut result = self.inner.match_item(normalized_item)?;
 
         // Map the matched range back to the original text
-        result.matched_range = match result.matched_range {
-            MatchRange::Chars(indices) => MatchRange::Chars(map_char_indices_to_original(&indices, &char_mapping)),
-            MatchRange::CharRange(start, end) => {
-                let orig_start = char_mapping.get(start).copied().unwrap_or(start);
-                let orig_end = if end > 0 {
-                    char_mapping.get(end - 1).copied().map_or(end, |e| e + 1)
-                } else {
-                    0
-                };
-                MatchRange::CharRange(orig_start, orig_end)
-            }
-            MatchRange::ByteRange(start, end) => {
-                let (orig_start, orig_end) = map_byte_range_to_original(start, end, &byte_mapping, &item_text);
-                MatchRange::ByteRange(orig_start, orig_end)
-            }
-        };
+        result.matched_range = result.matched_range.map_chars(|i| char_mapping.get(i).copied());
 
         Some(result)
     }
@@ -112,6 +94,7 @@ impl MatchEngineFactory for NormalizedEngineFactory {
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
     use super::*;
+    use crate::MatchRange;
     use crate::engine::exact::{ExactEngine, ExactMatchingParam};
     use crate::prelude::ExactOrFuzzyEngineFactory;
 
@@ -155,7 +138,7 @@ mod tests {
         fn match_item(&self, _item: &dyn SkimItem) -> Option<MatchResult> {
             Some(MatchResult {
                 rank: crate::Rank::default(),
-                matched_range: MatchRange::CharRange(self.0, self.1),
+                matched_range: MatchRange::from_char_range(self.0..self.1),
             })
         }
     }
@@ -171,7 +154,7 @@ mod tests {
         // café → cafe is a 1:1 normalization, so the char range is unchanged.
         let engine = NormalizedEngine::new(Box::new(CharRangeStub(1, 3)));
         let result = engine.match_item(&"café".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::CharRange(1, 3));
+        assert_eq!(result.matched_range, MatchRange::from_char_range(1..3));
     }
 
     #[test]
@@ -179,7 +162,7 @@ mod tests {
         // An empty range (end == 0) maps straight back to (0, 0).
         let engine = NormalizedEngine::new(Box::new(CharRangeStub(0, 0)));
         let result = engine.match_item(&"café".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::CharRange(0, 0));
+        assert_eq!(result.matched_range, MatchRange::default());
     }
 
     /// Inner engine returning fixed `Chars` indices, exercising the
@@ -190,7 +173,7 @@ mod tests {
         fn match_item(&self, _item: &dyn SkimItem) -> Option<MatchResult> {
             Some(MatchResult {
                 rank: crate::Rank::default(),
-                matched_range: MatchRange::Chars(self.0.clone()),
+                matched_range: MatchRange::from_char_indices(self.0.clone()),
             })
         }
     }
@@ -206,6 +189,6 @@ mod tests {
         // 1:1 normalization (café → cafe) keeps the char indices unchanged.
         let engine = NormalizedEngine::new(Box::new(CharsStub(vec![0, 2])));
         let result = engine.match_item(&"café".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::Chars(vec![0, 2]));
+        assert_eq!(result.matched_range, MatchRange::from_char_indices([0, 2]));
     }
 }

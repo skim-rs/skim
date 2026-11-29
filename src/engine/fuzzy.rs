@@ -199,7 +199,7 @@ impl MatchEngine for FuzzyEngine {
         if self.query.is_empty() {
             return Some(MatchResult {
                 rank: self.rank(0, 0, 0, &item_text),
-                matched_range: MatchRange::CharRange(0, 0),
+                matched_range: MatchRange::default(),
             });
         }
 
@@ -209,11 +209,7 @@ impl MatchEngine for FuzzyEngine {
         let begin = indices.first().copied().unwrap_or(0);
         let end_excl = indices.last().map_or(0, |&i| i + 1);
 
-        let matched_range = if indices.is_empty() {
-            MatchRange::CharRange(0, 0)
-        } else {
-            MatchRange::Chars(indices)
-        };
+        let matched_range = MatchRange::from_char_indices(indices);
 
         Some(MatchResult {
             rank: self.rank(score, begin, end_excl, &item_text),
@@ -332,14 +328,14 @@ mod tests {
     fn empty_query_yields_empty_char_range() {
         let engine = FuzzyEngine::builder().query("").build();
         let result = engine.match_item(&"anything".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::CharRange(0, 0));
+        assert_eq!(result.matched_range, MatchRange::default());
     }
 
     #[test]
     fn matching_query_yields_char_indices() {
         let engine = FuzzyEngine::builder().query("fb").build();
         let result = engine.match_item(&"foobar".to_string()).unwrap();
-        assert!(matches!(result.matched_range, MatchRange::Chars(_)));
+        assert!(!result.matched_range.is_empty());
     }
 
     #[test]
@@ -358,7 +354,7 @@ mod tests {
         };
         let engine = FuzzyEngine::builder().query("fb").build();
         let result = engine.match_item(&item).expect("second range should match");
-        assert!(matches!(result.matched_range, MatchRange::Chars(_)));
+        assert!(!result.matched_range.is_empty());
     }
 
     /// When every matching range is empty, the query cannot match anywhere.
@@ -383,9 +379,7 @@ mod tests {
         };
         let engine = FuzzyEngine::builder().query("fb").build();
         let result = engine.match_item(&item).expect("should match within range");
-        let MatchRange::Chars(indices) = result.matched_range else {
-            panic!("expected Chars range, got {:?}", result.matched_range);
-        };
+        let indices: Vec<usize> = result.matched_range.char_indices().map(|(i, _)| i).collect();
         // 'f' sits at char index 2 in the full text; nothing before the range.
         assert!(indices.iter().all(|&i| i >= 2), "indices not offset: {indices:?}");
         assert!(indices.contains(&2), "expected 'f' at char index 2: {indices:?}");

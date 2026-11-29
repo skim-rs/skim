@@ -32,7 +32,7 @@ impl MatchEngine for MatchAllEngine {
         let item_text = item.text();
         Some(MatchResult {
             rank: self.rank_builder.build_rank(0, 0, 0, &item_text),
-            matched_range: MatchRange::ByteRange(0, 0),
+            matched_range: MatchRange::default(),
         })
     }
 }
@@ -52,7 +52,7 @@ mod tests {
     fn matches_every_item_with_empty_range() {
         let engine = MatchAllEngine::builder().build();
         let result = engine.match_item(&"anything".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::ByteRange(0, 0));
+        assert_eq!(result.matched_range, MatchRange::default());
     }
 
     #[test]

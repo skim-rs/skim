@@ -14,11 +14,11 @@ fn highlighted_text(line: &Line, matched: Style) -> String {
         .collect()
 }
 
-fn ctx(matches: Matches) -> DisplayContext {
+fn ctx(matches: MatchRange) -> DisplayContext {
     let matched_style = Style::default().fg(ratatui::style::Color::Red);
     DisplayContext {
         score: 0,
-        matches,
+        matches: Some(matches),
         container_width: 80,
         base_style: Style::default(),
         matched_style,
@@ -27,7 +27,7 @@ fn ctx(matches: Matches) -> DisplayContext {
 
 #[test]
 fn to_line_char_indices_highlights_individual_chars() {
-    let context = ctx(Matches::CharIndices(vec![0, 2]));
+    let context = ctx(MatchRange::from_char_indices([0, 2]));
     let matched = context.base_style.patch(context.matched_style);
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
@@ -36,7 +36,7 @@ fn to_line_char_indices_highlights_individual_chars() {
 
 #[test]
 fn to_line_char_range_highlights_span() {
-    let context = ctx(Matches::CharRange(1, 3));
+    let context = ctx(MatchRange::from_char_range(1..3));
     let matched = context.base_style.patch(context.matched_style);
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
@@ -45,7 +45,7 @@ fn to_line_char_range_highlights_span() {
 
 #[test]
 fn to_line_byte_range_highlights_span() {
-    let context = ctx(Matches::ByteRange(1, 3));
+    let context = ctx(MatchRange::from_byte_range("abcd", 1..3));
     let matched = context.base_style.patch(context.matched_style);
     let line = context.clone().to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
@@ -54,7 +54,7 @@ fn to_line_byte_range_highlights_span() {
 
 #[test]
 fn to_line_none_has_no_highlight() {
-    let context = ctx(Matches::None);
+    let context = ctx(MatchRange::default());
     let line = context.to_line(Cow::Borrowed("abcd"));
     assert_eq!(line_text(&line), "abcd");
     assert_eq!(line.spans.len(), 1);
@@ -64,27 +64,6 @@ fn to_line_none_has_no_highlight() {
 fn typos_from_usize() {
     assert_eq!(Typos::from(0), Typos::Disabled);
     assert_eq!(Typos::from(3), Typos::Fixed(3));
-}
-
-#[test]
-fn match_result_range_char_indices_variants() {
-    let byte = MatchResult {
-        rank: Rank::default(),
-        matched_range: MatchRange::ByteRange(1, 3),
-    };
-    assert_eq!(byte.range_char_indices("abcd"), vec![1, 2]);
-
-    let char_range = MatchResult {
-        rank: Rank::default(),
-        matched_range: MatchRange::CharRange(1, 3),
-    };
-    assert_eq!(char_range.range_char_indices("abcd"), vec![1, 2]);
-
-    let chars = MatchResult {
-        rank: Rank::default(),
-        matched_range: MatchRange::Chars(vec![0, 3]),
-    };
-    assert_eq!(chars.range_char_indices("abcd"), vec![0, 3]);
 }
 
 #[test]

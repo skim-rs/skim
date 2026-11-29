@@ -78,44 +78,6 @@ fn split_sub_lines_uses_configured_separator() {
 }
 
 #[test]
-fn matched_range_as_char_range_normalizes_supported_ranges() {
-    assert_eq!(
-        ItemRenderer::matched_range("aébc", Some(&MatchRange::ByteRange(1, 3))),
-        (1, 2)
-    );
-    assert_eq!(
-        ItemRenderer::matched_range("abcdef", Some(&MatchRange::Chars(vec![1, 3, 4]))),
-        (1, 5)
-    );
-    assert_eq!(
-        ItemRenderer::matched_range("abcdef", Some(&MatchRange::Chars(vec![]))),
-        (0, 0)
-    );
-    assert_eq!(
-        ItemRenderer::matched_range("abcdef", Some(&MatchRange::CharRange(2, 4))),
-        (2, 4)
-    );
-    assert_eq!(ItemRenderer::matched_range("abcdef", None), (0, 0));
-}
-
-#[test]
-fn display_matches_preserves_original_match_kind() {
-    assert!(matches!(
-        ItemRenderer::display_matches(Some(&MatchRange::ByteRange(1, 3))),
-        crate::Matches::ByteRange(1, 3)
-    ));
-    assert!(matches!(
-        ItemRenderer::display_matches(Some(&MatchRange::CharRange(2, 4))),
-        crate::Matches::CharRange(2, 4)
-    ));
-    assert!(matches!(
-        ItemRenderer::display_matches(Some(&MatchRange::Chars(vec![0, 2]))),
-        crate::Matches::CharIndices(indices) if indices == vec![0, 2]
-    ));
-    assert!(matches!(ItemRenderer::display_matches(None), crate::Matches::None));
-}
-
-#[test]
 fn prefix_spans_uses_state_for_icons_and_first_line_fields() {
     let theme = ColorTheme::default();
     let mut renderer = renderer(&theme);
@@ -221,7 +183,7 @@ fn wrapped_content_expands_tabs_across_spans_and_multiline_sub_lines() {
     renderer.keep_right = true;
     let text = "界\tb\tend";
     let item = matched_item(text);
-    let range = MatchRange::Chars(vec![0, 2]);
+    let range = MatchRange::from_char_indices([0, 2]);
 
     for (tabstop, expected) in [(1, "界 b end"), (2, "界  b end"), (4, "界  b   end")] {
         renderer.tabstop = tabstop;
@@ -248,7 +210,7 @@ fn wrapped_item_renders_expanded_tabs_without_clipping() {
     let mut renderer = renderer(&theme);
     renderer.wrap = true;
     let item = matched_item("a\tbcdefgh");
-    let range = MatchRange::CharRange(8, 9);
+    let range = MatchRange::from_char_range(8..9);
     let mut out = Vec::new();
     renderer.render_item(&item, Some(&range), false, false, 0, 2, 0, &mut out);
 
