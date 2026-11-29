@@ -1,0 +1,17 @@
+---
+source: tests/split_match.rs
+description: "input: items [\"readme:foo.rs\", \"foo/readme:bar\", \"readme.md:src/foo\", \"notes:readme foo\"]\noptions: --split-match : --color=hl:1/2,hl+:3/4"
+---
+(20, 0..1) " " fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 2..8) "readme" fg=Indexed(1) bg=Indexed(0)
+(20, 16..19) "foo" fg=Indexed(2) bg=Indexed(0)
+(21, 0..1) ">" fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..8) "readme" fg=Indexed(3) bg=Indexed(236)
+(21, 8..9) ":" bg=Indexed(236)
+(21, 9..12) "foo" fg=Indexed(4) bg=Indexed(236)
+(21, 12..15) ".rs" bg=Indexed(236)
+(22, 0..5) "  2/4" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)

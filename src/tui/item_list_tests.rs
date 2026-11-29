@@ -276,8 +276,8 @@ fn selected_item_keeps_its_match_after_query_change() {
     assert_eq!(old.text(), "item0");
     assert_eq!(old.rank().unwrap().index, 0);
     assert_eq!(
-        old.match_result().unwrap().range_char_indices(&old.text()),
-        [0, 1, 2, 3, 4]
+        old.match_result().unwrap().matched_range,
+        crate::MatchRange::from_char_range(0..5)
     );
     assert_eq!(il.selected().unwrap().rank().unwrap().index, 1);
 }

@@ -135,7 +135,7 @@ fn test_strip_ansi_trailing_lone_escape() {
 
 #[test]
 fn test_ansi_matching_and_display() {
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
 
@@ -159,10 +159,9 @@ fn test_ansi_matching_and_display() {
     // Create a match context as if we matched "text" (positions 6-10 in stripped string)
     let context = DisplayContext {
         score: 100,
-        matches: Matches::CharRange(6, 10),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().fg(Color::Yellow),
+        matches: Some(MatchRange::from_char_range(6..10)),
+        matched_styles: [Style::default().fg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     // display() should map the match positions back to the original ANSI text
@@ -176,7 +175,7 @@ fn test_ansi_matching_and_display() {
 
 #[test]
 fn test_ansi_char_indices_mapping() {
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
 
@@ -197,10 +196,9 @@ fn test_ansi_char_indices_mapping() {
     // Match indices 1,2 in stripped text (the 't' and 'e')
     let context = DisplayContext {
         score: 100,
-        matches: Matches::CharIndices(vec![1, 2]),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().fg(Color::Yellow),
+        matches: Some(MatchRange::from_char_indices([1, 2])),
+        matched_styles: [Style::default().fg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     // display() should map these to positions 6,7 in original text
@@ -246,7 +244,7 @@ fn test_text_returns_stripped() {
 
 #[test]
 fn test_highlighting_applied() {
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
 
@@ -264,10 +262,9 @@ fn test_highlighting_applied() {
     // Create display context with yellow background highlight for character 0 (the 'g')
     let context = DisplayContext {
         score: 100,
-        matches: Matches::CharIndices(vec![0]),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matches: Some(MatchRange::from_char_indices([0])),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -284,7 +281,7 @@ fn test_highlighting_applied() {
 
 #[test]
 fn test_char_range_highlighting() {
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
 
@@ -302,10 +299,9 @@ fn test_char_range_highlighting() {
     // Create display context with yellow background highlight for characters 1-3 ('re')
     let context = DisplayContext {
         score: 100,
-        matches: Matches::CharRange(1, 3),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matches: Some(MatchRange::from_char_range(1..3)),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -324,7 +320,7 @@ fn test_char_range_highlighting() {
 
 #[test]
 fn test_byte_range_highlighting() {
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
 
@@ -342,10 +338,9 @@ fn test_byte_range_highlighting() {
     // Create display context with yellow background highlight for bytes 1-3 ('re' in stripped text)
     let context = DisplayContext {
         score: 100,
-        matches: Matches::ByteRange(1, 3),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matches: Some(MatchRange::from_byte_range("green", 1..3)),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
 
     let line = item.display(context);
@@ -467,21 +462,14 @@ fn test_matching_fields_with_ansi_uses_stripped_text() {
 
 #[test]
 fn test_display_ansi_item_with_no_matches() {
-    use crate::{DisplayContext, Matches, SkimItem};
-    use ratatui::style::Style;
+    use crate::{DisplayContext, SkimItem};
     use regex::Regex;
 
-    // An ANSI-enabled item displayed with `Matches::None` keeps the parsed
-    // ANSI spans unchanged (the `Matches::None` arm of the ANSI branch).
+    // An ANSI-enabled item displayed with `matches: None` keeps the parsed
+    // ANSI spans unchanged (the early return of the ANSI branch).
     let delimiter = Regex::new(r"\s+").unwrap();
     let item = DefaultSkimItem::new("\x1b[31mred\x1b[0m text", true, &[], &[], &delimiter);
-    let context = DisplayContext {
-        score: 0,
-        matches: Matches::None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect::<String>();
     assert!(text.contains("red"));
@@ -514,19 +502,23 @@ fn test_project_visible_text_removes_hidden_ranges() {
 }
 
 #[test]
-fn test_project_match_indices_drops_hidden_and_remaps() {
-    use crate::Matches;
-    let (_visible, map) = project_visible_text("apple RED 001", &[(6, 10)]);
+fn test_project_matches_drops_hidden_and_remaps() {
+    use crate::MatchRange;
+    let text = "apple RED 001";
+    let (_visible, map) = project_visible_text(text, &[(6, 10)]);
+    let chars = |m: MatchRange| {
+        project_matches(&m, &map)
+            .char_indices()
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
     // A match spanning both a visible char ('e' at 4) and hidden chars (7,8) keeps
     // only the visible one, remapped into visible coordinates (unchanged here).
-    let indices = project_match_indices("apple RED 001", &Matches::CharIndices(vec![4, 7, 8]), &map);
-    assert_eq!(indices, vec![4]);
+    assert_eq!(chars(MatchRange::from_char_indices([4, 7, 8])), vec![4]);
     // A byte range covering "001" (bytes 10..13) maps to visible chars 6,7,8.
-    let indices = project_match_indices("apple RED 001", &Matches::ByteRange(10, 13), &map);
-    assert_eq!(indices, vec![6, 7, 8]);
+    assert_eq!(chars(MatchRange::from_byte_range(text, 10..13)), vec![6, 7, 8]);
     // A match entirely inside the hidden field yields nothing.
-    let indices = project_match_indices("apple RED 001", &Matches::CharRange(6, 9), &map);
-    assert_eq!(indices, [] as [usize; 0]);
+    assert_eq!(chars(MatchRange::from_char_range(6..9)), [] as [usize; 0]);
 }
 
 #[test]
@@ -546,19 +538,12 @@ fn test_hidden_ranges_keep_text_searchable() {
 #[test]
 fn test_hidden_field_removed_from_display() {
     use crate::field::FieldRange;
-    use crate::{DisplayContext, Matches, SkimItem};
-    use ratatui::style::Style;
+    use crate::{DisplayContext, SkimItem};
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
     let item = DefaultSkimItem::new("apple RED 001", false, &[], &[], &delimiter)
         .hidden_fields(&[FieldRange::Single(2)], &delimiter);
-    let context = DisplayContext {
-        score: 0,
-        matches: Matches::None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     // The hidden field is gone from what is displayed, but the rest remains.
@@ -569,7 +554,7 @@ fn test_hidden_field_removed_from_display() {
 #[test]
 fn test_hidden_field_match_not_highlighted() {
     use crate::field::FieldRange;
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
@@ -577,11 +562,9 @@ fn test_hidden_field_match_not_highlighted() {
         .hidden_fields(&[FieldRange::Single(2)], &delimiter);
     // Simulate a match on the hidden "RED" (chars 6,7,8 in the full text).
     let context = DisplayContext {
-        score: 0,
-        matches: Matches::CharIndices(vec![6, 7, 8]),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matches: Some(MatchRange::from_char_indices([6, 7, 8])),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -593,8 +576,8 @@ fn test_hidden_field_match_not_highlighted() {
 #[test]
 fn test_hidden_field_preserves_ansi_colors() {
     use crate::field::FieldRange;
-    use crate::{DisplayContext, Matches, SkimItem};
-    use ratatui::style::{Color, Style};
+    use crate::{DisplayContext, SkimItem};
+    use ratatui::style::Color;
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
     // Two colored, space-separated fields: green "one" and red "two".
@@ -608,13 +591,7 @@ fn test_hidden_field_preserves_ansi_colors() {
     .hidden_fields(&[FieldRange::Single(1)], &delimiter); // hide the first (green) field
     // The hidden field is still part of the matchable text.
     assert_eq!(item.text(), "one two");
-    let context = DisplayContext {
-        score: 0,
-        matches: Matches::None,
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default(),
-    };
+    let context = DisplayContext::default();
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     // "one " (field 1 plus its trailing delimiter) is gone; "two" remains.
@@ -633,7 +610,7 @@ fn test_hidden_field_preserves_ansi_colors() {
 #[test]
 fn test_hidden_field_ansi_highlight_remapped() {
     use crate::field::FieldRange;
-    use crate::{DisplayContext, Matches, SkimItem};
+    use crate::{DisplayContext, MatchRange, SkimItem};
     use ratatui::style::{Color, Style};
     use regex::Regex;
     let delimiter = Regex::new(r"\s+").unwrap();
@@ -641,11 +618,9 @@ fn test_hidden_field_ansi_highlight_remapped() {
         .hidden_fields(&[FieldRange::Single(1)], &delimiter); // hide green "one"
     // Match "two" — chars 4,5,6 in the full stripped text "one two".
     let context = DisplayContext {
-        score: 0,
-        matches: Matches::CharIndices(vec![4, 5, 6]),
-        container_width: 80,
-        base_style: Style::default(),
-        matched_style: Style::default().bg(Color::Yellow),
+        matches: Some(MatchRange::from_char_indices([4, 5, 6])),
+        matched_styles: [Style::default().bg(Color::Yellow)].into(),
+        ..Default::default()
     };
     let line = item.display(context);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();

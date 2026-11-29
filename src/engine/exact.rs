@@ -112,7 +112,7 @@ impl MatchEngine for ExactEngine {
         let score = i32::try_from(end - begin).unwrap_or(i32::MAX);
         Some(MatchResult {
             rank: self.rank_builder.build_rank(score, begin, end, &item_text),
-            matched_range: MatchRange::ByteRange(begin, end),
+            matched_range: MatchRange::from_byte_range(&item_text, begin..end),
         })
     }
 }
