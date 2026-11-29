@@ -30,8 +30,7 @@
 //! harness so existing tests port over unchanged.
 
 use std::fmt::{Display, Formatter};
-use std::fs::File;
-use std::io::{BufReader, ErrorKind, Read, Result, Write};
+use std::io::{ErrorKind, Read, Result, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,10 +119,12 @@ pub fn sk(outfile: &str, opts: &[&str]) -> String {
     let sk_bin = SK.replace('\\', "/");
     let out = outfile.replace('\\', "/");
     format!(
-        "{}{} {} > {}.part; mv {}.part {}",
+        // The status file is written before the rename, so it exists once the outfile does.
+        "{}{} {} > {}.part; echo $? > {}.status; mv {}.part {}",
         SKIM_SHELL_ENV_CLEAR,
         sk_bin,
         opts.join(" "),
+        out,
         out,
         out,
         out
@@ -387,7 +388,7 @@ impl ZellijController {
     /// Inject raw terminal input bytes into the focused pane.
     fn write_bytes(&self, bytes: &[u8]) -> Result<()> {
         let mut args: Vec<String> = vec!["write".to_string()];
-        args.extend(bytes.iter().map(std::string::ToString::to_string));
+        args.extend(bytes.iter().map(u8::to_string));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         self.action(&refs)?;
         Ok(())
@@ -689,7 +690,7 @@ impl ZellijController {
     }
 
     fn to_lines(dump: &str) -> Vec<String> {
-        dump.trim().lines().map(str::to_string).rev().collect::<Vec<String>>()
+        dump.trim().lines().rev().map(str::to_owned).collect()
     }
 
     /// Poll [`capture`](Self::capture) until `pred` accepts the screen contents,
@@ -716,35 +717,27 @@ impl ZellijController {
 
     /// Capture skim output without ANSI sequences
     pub fn output(&self) -> Result<Vec<String>> {
-        if let Some(ref outfile) = self.outfile {
-            Self::output_from(outfile)
-        } else {
-            Err(std::io::Error::new(
-                ErrorKind::NotFound,
-                "You need to use start_sk to get an outfile",
-            ))
-        }
-    }
-
-    /// Capture skim output from explicit outfile path
-    pub fn output_from(outfile: &str) -> Result<Vec<String>> {
+        let outfile = self
+            .outfile
+            .as_deref()
+            .ok_or_else(|| std::io::Error::new(ErrorKind::NotFound, "You need to use start_sk to get an outfile"))?;
         wait(|| {
-            if Path::new(&outfile).exists() {
+            if Path::new(outfile).exists() {
                 Ok(())
             } else {
                 Err(std::io::Error::new(ErrorKind::NotFound, "outfile does not exist yet"))
             }
         })?;
-        let mut string_lines = String::new();
-        BufReader::new(File::open(outfile)?).read_to_string(&mut string_lines)?;
+        let output = std::fs::read_to_string(outfile)?;
+        Ok(output.trim().lines().map(str::to_owned).collect())
+    }
 
-        let str_lines = string_lines.trim();
-        Ok(str_lines
-            .split('\n')
-            .map(std::string::ToString::to_string)
-            .collect::<Vec<String>>()
-            .into_iter()
-            .collect())
+    /// Exit status of the `sk` started by [`start_sk`](Self::start_sk). Waits for it to exit.
+    pub fn exit_code(&self) -> Result<i32> {
+        self.output()?;
+        let outfile = self.outfile.as_deref().expect("output() checked the outfile");
+        let status = std::fs::read_to_string(format!("{outfile}.status"))?;
+        status.trim().parse().map_err(io_err)
     }
 
     /// Launch `sk` in the pane with `opts`, optionally piping `stdin_cmd` into

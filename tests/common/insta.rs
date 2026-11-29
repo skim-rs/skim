@@ -1,4 +1,5 @@
-use std::fmt::Write;
+use std::fmt::Write as _;
+
 use std::io::Cursor;
 
 use clap::Parser;
@@ -151,16 +152,7 @@ impl TestHarness {
             self.skim.app_mut().restart_matcher(true);
         }
 
-        // If the reader is running (not done), wait for it + matcher
-        if self.skim.reader_done() {
-            // Always wait for the matcher to ensure results are consumed.
-            // Even if stopped() is already true, wait_for_matcher will
-            // render and process heartbeat to consume processed_items.
-            self.wait_for_matcher()?;
-        } else {
-            self.wait_for_reader_and_matcher()?;
-        }
-        Ok(())
+        self.wait_for_reader_and_matcher()
     }
 
     /// Get a string representation of the current buffer for snapshot testing.
@@ -214,7 +206,7 @@ impl TestHarness {
                 if !md.is_empty() {
                     attrs.push(format!("mod={md:?}"));
                 }
-                let _ = writeln!(out, "({y}, {start}..{x}) {text:?} {}", attrs.join(" "));
+                writeln!(out, "({y}, {start}..{x}) {text:?} {}", attrs.join(" ")).unwrap();
             }
         }
         if out.is_empty() {
@@ -284,32 +276,33 @@ impl TestHarness {
             std::thread::sleep(poll_interval);
         }
 
-        // Final check to restart matcher with remaining items
-        self.skim.check_reader();
-
-        self.wait_for_matcher()?;
-        Ok(())
+        self.wait_for_matcher()
     }
 
-    /// Wait for matcher to complete processing.
+    /// Wait for the matcher to process all available items and render its results.
     pub fn wait_for_matcher(&mut self) -> Result<()> {
         let timeout = std::time::Duration::from_secs(5);
         let start = std::time::Instant::now();
         let poll_interval = std::time::Duration::from_millis(10);
 
-        // Wait for matcher to complete
-        while !self.skim.app().matcher_control.stopped() {
+        loop {
+            let app = self.skim.app_mut();
+            if app.matcher_control.stopped() {
+                if app.item_pool.num_not_taken() == 0 || app.query_below_min_length() {
+                    break;
+                }
+                // The reader can finish while a previous batch is still matching.
+                app.restart_matcher(false);
+            }
             if start.elapsed() > timeout {
-                return Err(eyre::eyre!("Timeout waiting for matcher to stop"));
+                return Err(eyre::eyre!("Timeout waiting for matcher to finish all items"));
             }
             std::thread::sleep(poll_interval);
         }
 
-        // Give the background processing thread time to receive items
-        std::thread::sleep(std::time::Duration::from_millis(50));
-
-        // Process heartbeat to update status counters
-        self.send(Event::Heartbeat)?;
+        // Apply the final batch even if the heartbeat throttles rendering.
+        self.heartbeat()?;
+        self.send(Event::Render)?;
         self.tick()?;
 
         // Manually trigger preview if configured and an item is selected
