@@ -333,6 +333,34 @@ fn render_highlights_rows_below_partly_scrolled_item() {
     assert_eq!(cached, [0, 1, 2]);
 }
 
+/// Hidden fields take no sub-lines: the items below get highlights.
+#[test]
+fn render_highlights_count_rows_without_hidden_fields() {
+    use crate::field::FieldRange;
+    use crate::helper::item::DefaultSkimItem;
+    let delimiter = regex::Regex::new(":").unwrap();
+    let item = |text: &str| {
+        Arc::new(
+            DefaultSkimItem::new(text, false, &[], &[], &delimiter).hidden_fields(&[FieldRange::Single(1)], &delimiter),
+        ) as Arc<dyn SkimItem>
+    };
+    let pool = Arc::new(ItemPool::new());
+    pool.append(vec![item("a/b/c:x"), item("d:x")]);
+    let mut il = ItemList {
+        multiline: Some("/".to_owned()),
+        ..ItemList::default()
+    };
+    let engine = crate::engine::exact::ExactEngine::builder("x", Default::default()).build();
+    il.apply_processed(ProcessedItems {
+        engine: Arc::new(engine),
+        ..processed(pool, &[0, 1])
+    });
+    render_list(&mut il, 20, 2);
+    let mut cached: Vec<_> = il.highlights.keys().copied().collect();
+    cached.sort_unstable();
+    assert_eq!(cached, [0, 1]);
+}
+
 /// A new generation shows other items: the sub-line scroll of the old one goes.
 #[test]
 fn new_generation_of_all_items_resets_sub_offset() {

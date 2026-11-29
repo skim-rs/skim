@@ -314,6 +314,7 @@ fn toggle_sort_and_interactive() {
     let sort_before = app.options.no_sort;
     act(&mut app, Action::ToggleSort);
     assert_ne!(app.options.no_sort, sort_before);
+    assert_eq!(app.item_list.no_sort, app.options.no_sort);
 
     let inter_before = app.options.interactive;
     act(&mut app, Action::ToggleInteractive);

@@ -1401,6 +1401,7 @@ impl App {
             }
             ToggleSort => {
                 self.options.no_sort = !self.options.no_sort;
+                self.item_list.no_sort = self.options.no_sort;
                 self.restart_matcher(true);
             }
             Unbind(spec) => {

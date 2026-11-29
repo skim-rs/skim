@@ -60,6 +60,8 @@ fn listen_remote_actions() -> io::Result<()> {
     // Select y, move back to x, then accept. The output must use the selection.
     sk_test!(@expand zellij;
         send(&name, "up+select\ndown")?;
+        // Only the completed sequence gives a selected, unfocused y and a focused x.
+        @capture[3]trim_end().eq(" >y");
         @capture[2]starts_with("> x");
     );
     send(&name, "accept(ctrl-a)")?;
