@@ -56,6 +56,19 @@ fn load_waits_until_all_items_are_consumed() {
 }
 
 #[test]
+fn memory_is_released_once_all_items_are_matched() {
+    let mut app = App::default();
+    app.reader_done = true;
+    app.item_pool.append(vec![Arc::new("item".to_string())]);
+    app.poll_completion_events();
+    assert!(!app.memory_released, "an item is not matched yet");
+
+    app.item_pool.take();
+    app.poll_completion_events();
+    assert!(app.memory_released);
+}
+
+#[test]
 fn cardinality_events_wait_for_reader_completion() {
     let mut app = App::default();
     app.result_pending = true;
@@ -271,6 +284,33 @@ fn append_and_select_grows_list() {
 }
 
 #[test]
+fn append_and_select_does_not_select_header_line() {
+    let options = crate::options::SkimOptionsBuilder::default()
+        .header_lines(1usize)
+        .build()
+        .unwrap();
+    let mut app = App::default();
+    app.item_pool = Arc::new(ItemPool::from_options(&options));
+    app.input.value = "header".to_string();
+    act(&mut app, Action::AppendAndSelect);
+    // The line fills the header slot: it is not listed or selected.
+    assert_eq!(app.item_pool.reserved().len(), 1);
+    assert!(app.item_list.is_empty());
+    assert!(app.item_list.selection.is_empty());
+
+    app.input.value = "item".to_string();
+    act(&mut app, Action::AppendAndSelect);
+    assert_eq!(app.item_list.len(), 1);
+    let selected: Vec<_> = app
+        .item_list
+        .selection
+        .iter()
+        .map(|i| (i.index, i.text().into_owned()))
+        .collect();
+    assert_eq!(selected, [(0, "item".to_owned())]);
+}
+
+#[test]
 fn scroll_actions_change_hscroll() {
     let mut app = app_with_items(&["a"]);
     act(&mut app, Action::ScrollRight(5));
@@ -314,6 +354,7 @@ fn toggle_sort_and_interactive() {
     let sort_before = app.options.no_sort;
     act(&mut app, Action::ToggleSort);
     assert_ne!(app.options.no_sort, sort_before);
+    assert_eq!(app.item_list.no_sort, app.options.no_sort);
 
     let inter_before = app.options.interactive;
     act(&mut app, Action::ToggleInteractive);

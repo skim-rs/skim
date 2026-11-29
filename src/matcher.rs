@@ -208,6 +208,14 @@ impl Matcher {
         self
     }
 
+    /// Declares that the engine factory matches every item for the empty query,
+    /// with ranks that only differ by index.
+    #[must_use]
+    pub(crate) fn empty_query_matches_all(mut self, matches_all: bool) -> Self {
+        self.empty_query_matches_all = matches_all;
+        self
+    }
+
     /// Finalizes the builder and returns the configured Matcher.
     #[must_use]
     pub fn build(self) -> Self {
@@ -271,14 +279,12 @@ impl Matcher {
     #[must_use]
     pub fn from_options(options: &SkimOptions) -> Self {
         let (engine_factory, rank_builder) = Self::create_engine_factory_with_builder(options);
-        Matcher {
+        Matcher::builder(engine_factory)
+            .case(options.case)
+            .rank_builder(rank_builder)
             // Skim's factories use `MatchAllEngine` for it; the regex one does not.
-            empty_query_matches_all: !options.regex,
-            ..Matcher::builder(engine_factory)
-                .case(options.case)
-                .rank_builder(rank_builder)
-                .build()
-        }
+            .empty_query_matches_all(!options.regex)
+            .build()
     }
 
     /// Returns the case matching setting for this matcher.
@@ -692,6 +698,29 @@ mod tests {
                         assert_eq!(texts(&incremental), texts(&full));
                     }
                 }
+            }
+        }
+    }
+
+    /// The wrapping engines rank every item with `match_rank`: it must equal `match_item`.
+    #[test]
+    fn wrapper_engines_match_rank_equals_match_item_rank() {
+        let options = SkimOptionsBuilder::default()
+            .split_match(':')
+            .normalize(true)
+            .tiebreak(vec![crate::RankCriteria::Begin, crate::RankCriteria::End])
+            .build()
+            .unwrap();
+        let factory = Matcher::create_engine_factory(&options);
+        for query in ["ab", "ab:cd", "é:f", "a | x", "ab cd"] {
+            let engine = factory.create_engine(query);
+            for text in ["xab:cd", "café:fé", "abc", "zz:ab", "a:b:c", "Ébc:dfx"] {
+                let text = text.to_string();
+                assert_eq!(
+                    engine.match_rank(&text),
+                    engine.match_item(&text).map(|result| result.rank),
+                    "{query:?} {text:?}"
+                );
             }
         }
     }

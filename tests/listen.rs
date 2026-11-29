@@ -58,7 +58,13 @@ fn listen_remote_actions() -> io::Result<()> {
     );
 
     // Select y, move back to x, then accept. The output must use the selection.
-    send(&name, "up+select\ndown+accept(ctrl-a)")?;
+    sk_test!(@expand zellij;
+        send(&name, "up+select\ndown")?;
+        // Only the completed sequence gives a selected, unfocused y and a focused x.
+        @capture[3]trim_end().eq(" >y");
+        @capture[2]starts_with("> x");
+    );
+    send(&name, "accept(ctrl-a)")?;
     assert_eq!(zellij.output()?, ["ctrl-a", "y"]);
     Ok(())
 }
@@ -78,5 +84,7 @@ fn listen_remote_bindings() -> io::Result<()> {
 
     send(&name, "abort")?;
     assert_eq!(zellij.output()?, Vec::<String>::new());
+    // 130 is the abort status; a crash can also leave empty output.
+    assert_eq!(zellij.exit_code()?, 130);
     Ok(())
 }

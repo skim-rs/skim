@@ -90,8 +90,9 @@ pub struct App {
     pub last_matcher_restart: std::time::Instant,
     /// Whether a matcher restart is pending
     pub pending_matcher_restart: bool,
-    /// Query of the results in the item list (of the last full matcher run)
-    matched_query: String,
+    /// Query of the results in the item list (of the last full matcher run),
+    /// `None` when the list was cleared
+    matched_query: Option<String>,
     /// Whether or not we need a render on the next heartbeat
     pub needs_render: Arc<AtomicBool>,
     /// Time of the last render
@@ -290,7 +291,7 @@ impl Default for App {
             matcher_timer: std::time::Instant::now(),
             last_matcher_restart: std::time::Instant::now(),
             pending_matcher_restart: false,
-            matched_query: String::new(),
+            matched_query: Some(String::new()),
             needs_render: Arc::new(AtomicBool::new(true)),
             last_render_timer: std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(1))
@@ -369,7 +370,7 @@ impl App {
             matcher_timer: std::time::Instant::now(),
             last_matcher_restart: std::time::Instant::now(),
             pending_matcher_restart: false,
-            matched_query: String::new(),
+            matched_query: Some(String::new()),
             needs_render: Arc::new(AtomicBool::new(true)),
             last_render_timer: std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(1))
@@ -511,6 +512,7 @@ impl App {
             && !self.result_pending
             && self.reader_done
             && self.matcher_control.stopped()
+            && self.item_pool.num_not_taken() == 0
             && self.item_list.processed_items.lock().is_ok_and(|p| p.is_none())
         {
             self.memory_released = true;
@@ -990,7 +992,8 @@ impl App {
                 let item: Arc<dyn SkimItem> = Arc::new(value);
                 let len = self.item_pool.append(vec![item.clone()]);
                 let index = len.saturating_sub(1);
-                // A line reserved for the header has no index in the matchable pool.
+                // A line reserved for the header has no index in the matchable pool:
+                // it is shown in the header, not listed or selected.
                 if len != 0 {
                     let rank = Rank {
                         index: i32::try_from(index)?,
@@ -998,8 +1001,8 @@ impl App {
                     };
                     let entry = MatchEntry::new(&rank, &self.matcher.rank_builder);
                     self.item_list.append(&self.item_pool, &mut vec![entry]);
+                    self.item_list.selection.insert(MatchedItem::new(item, index, 0));
                 }
-                self.item_list.selection.insert(MatchedItem::new(item, index, 0));
                 self.restart_matcher_debounced();
                 return Ok(self.on_selection_changed());
             }
@@ -1398,6 +1401,7 @@ impl App {
             }
             ToggleSort => {
                 self.options.no_sort = !self.options.no_sort;
+                self.item_list.no_sort = self.options.no_sort;
                 self.restart_matcher(true);
             }
             Unbind(spec) => {
@@ -1491,6 +1495,7 @@ impl App {
                 .take();
             self.matcher.clear_results();
             self.item_list.clear_items();
+            self.matched_query = None;
             return;
         }
 
@@ -1504,7 +1509,7 @@ impl App {
         // An incremental run (new items only) merges into the current results:
         // if the query changed since they were computed (debounced restart still
         // pending), the old results are wrong, so match everything again.
-        let force = force || query != self.matched_query;
+        let force = force || self.matched_query.as_deref() != Some(query);
 
         let matcher_stopped = self.matcher_control.stopped();
         if force || (matcher_stopped && self.item_pool.num_not_taken() > 0) {
@@ -1516,7 +1521,7 @@ impl App {
             // record matcher start time for statusline spinner/progress
             self.matcher_timer = std::time::Instant::now();
             if force {
-                query.clone_into(&mut self.matched_query);
+                self.matched_query = Some(query.to_owned());
             }
             let item_pool = self.item_pool.clone();
             let thread_pool = &self.matcher_pool;

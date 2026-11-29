@@ -951,7 +951,7 @@ fn range_dp_agrees_with_indices_on_random_inputs() {
     }
 }
 
-/// Regression (fuzz `arinae_old_vs_new`): the traceback can start with a Left
+/// Regression: the traceback can start with a Left
 /// move, so the end is the last *matched* index, not the best column.
 #[test]
 fn range_end_is_last_matched_index() {
@@ -966,8 +966,8 @@ fn range_end_is_last_matched_index() {
     );
 }
 
-/// The scalar `range_dp` is the only kernel on non-`x86_64` targets; on `x86_64`
-/// short ASCII patterns use the wavefront one. Check the scalar kernel directly
+/// The scalar `range_dp` is the only kernel on targets other than `x86_64` and
+/// `aarch64`; on these, short ASCII patterns use the wavefront one. Check the scalar kernel directly
 /// against `full_dp` + traceback, for short and long patterns.
 #[test]
 #[allow(clippy::cast_possible_truncation)]

@@ -43,7 +43,7 @@ use self::atom::Atom;
 use self::banding::{BandingInfo, compute_banding};
 use self::constants::{CAMEL_CASE_BONUS, START_OF_STRING_BONUS};
 use self::prefilter::cheap_typo_prefilter;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use self::wavefront::{WaveBufs, wavefront_range_dp};
 
 use self::matrix::{CELL_ZERO, Cell, Dir, RankRows, SWMatrix};
@@ -79,7 +79,7 @@ pub struct ArinaeMatcher {
 
     full_buf: ThreadLocal<RefCell<SWMatrix>>,
     rank_buf: ThreadLocal<RefCell<RankRows>>,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     wave_buf: ThreadLocal<RefCell<WaveBufs>>,
     indices_buf: ThreadLocal<RefCell<MatchIndices>>,
     #[allow(clippy::type_complexity)]
@@ -209,7 +209,7 @@ impl ArinaeMatcher {
     /// Run the DP and return `(score, begin, end)` without collecting all indices.
     ///
     /// Same result as `fuzzy_indices` + first/last index, but faster: the SIMD
-    /// `wavefront_range_dp` (`x86_64`, patterns of up to 8 ASCII chars) or the
+    /// `wavefront_range_dp` (`x86_64` and `aarch64`, patterns of up to 8 ASCII chars) or the
     /// rolling `range_dp`. No full score matrix, no index list.
     fn run_range(&self, choice: &str, pattern: &str) -> Option<(ScoreType, usize, usize)> {
         if pattern.is_empty() {
@@ -235,7 +235,7 @@ impl ArinaeMatcher {
             let mut bonus_buf = self.bonus_buf.get_or(|| RefCell::new(Vec::new())).borrow_mut();
             precompute_bonuses(cho, &mut bonus_buf);
             // Short patterns (the common case): one SIMD lane per pattern char.
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if pat.len() <= wavefront::LANES {
                 let (bonuses, last, wave) = (&bonus_buf[..], self.use_last_match, &self.wave_buf);
                 let result = if self.allow_typos {

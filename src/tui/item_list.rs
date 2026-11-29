@@ -92,7 +92,7 @@ pub struct ItemList {
     all: Option<AllItems>,
     source: ItemSource,
     displayed_generation: Option<usize>,
-    no_sort: bool,
+    pub(crate) no_sort: bool,
     pub(crate) selection: IndexSet<MatchedItem>,
     pub(crate) processed_items: Arc<Mutex<Option<ProcessedItems>>>,
     pub(crate) matcher_generation: Arc<AtomicUsize>,
@@ -223,9 +223,12 @@ impl ItemList {
         self.all = processed.all;
         self.source = ItemSource::Pool(processed.pool);
         self.displayed_generation = Some(processed.generation);
+        if !same_generation {
+            self.sub_offset = 0;
+        }
         if added > 0 || self.all.is_some() {
             self.keep_focus_after_prepend(added);
-        } else if !same_generation || !self.no_sort {
+        } else if !self.no_sort {
             self.sub_offset = 0;
         }
         self.showing_stale_items = false;
@@ -509,7 +512,16 @@ impl ItemList {
         if let Some(sep) = self.multiline.as_deref()
             && let Some(item) = self.get(index)
         {
-            item.item.text().split(sep).count().max(1)
+            // Count the sub-lines the renderer shows, after it removes hidden fields.
+            let text = item.item.text();
+            match item.item.hidden_ranges() {
+                Some(hidden) if !hidden.is_empty() => crate::helper::item::project_visible_text(&text, hidden)
+                    .0
+                    .split(sep)
+                    .count(),
+                _ => text.split(sep).count(),
+            }
+            .max(1)
         } else {
             1
         }
@@ -739,7 +751,9 @@ impl SkimWidget for ItemList {
                 if rows >= available_rows {
                     break;
                 }
-                rows += this.item_row_count(idx);
+                // The renderer skips the first `sub_offset` lines of the top item.
+                let skipped = if idx == this.offset { this.sub_offset } else { 0 };
+                rows += this.item_row_count(idx).saturating_sub(skipped);
                 let Some(item) = this.get(idx) else { break };
                 let range = this
                     .highlights

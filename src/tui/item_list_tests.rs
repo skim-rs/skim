@@ -305,6 +305,80 @@ fn render_computes_matched_range_for_visible_items_only() {
     assert_eq!(cached, [7, 8, 9]);
 }
 
+/// The skipped sub-lines of a partly scrolled top item take no rows: the items
+/// below it are visible and get highlights.
+#[test]
+fn render_highlights_rows_below_partly_scrolled_item() {
+    let pool = Arc::new(ItemPool::new());
+    pool.append(vec![
+        Arc::new("item0|b|c".to_owned()),
+        Arc::new("item1".to_owned()),
+        Arc::new("item2".to_owned()),
+    ]);
+    let mut il = ItemList {
+        multiline: Some("|".to_owned()),
+        ..ItemList::default()
+    };
+    let engine = crate::engine::exact::ExactEngine::builder("item", Default::default()).build();
+    il.apply_processed(ProcessedItems {
+        engine: Arc::new(engine),
+        ..processed(pool, &[0, 1, 2])
+    });
+    il.current = 1;
+    il.sub_offset = 2;
+    render_list(&mut il, 20, 3);
+    assert_eq!((il.offset, il.sub_offset), (0, 2));
+    let mut cached: Vec<_> = il.highlights.keys().copied().collect();
+    cached.sort_unstable();
+    assert_eq!(cached, [0, 1, 2]);
+}
+
+/// Hidden fields take no sub-lines: the items below get highlights.
+#[test]
+fn render_highlights_count_rows_without_hidden_fields() {
+    use crate::field::FieldRange;
+    use crate::helper::item::DefaultSkimItem;
+    let delimiter = regex::Regex::new(":").unwrap();
+    let item = |text: &str| {
+        Arc::new(
+            DefaultSkimItem::new(text, false, &[], &[], &delimiter).hidden_fields(&[FieldRange::Single(1)], &delimiter),
+        ) as Arc<dyn SkimItem>
+    };
+    let pool = Arc::new(ItemPool::new());
+    pool.append(vec![item("a/b/c:x"), item("d:x")]);
+    let mut il = ItemList {
+        multiline: Some("/".to_owned()),
+        ..ItemList::default()
+    };
+    let engine = crate::engine::exact::ExactEngine::builder("x", Default::default()).build();
+    il.apply_processed(ProcessedItems {
+        engine: Arc::new(engine),
+        ..processed(pool, &[0, 1])
+    });
+    render_list(&mut il, 20, 2);
+    let mut cached: Vec<_> = il.highlights.keys().copied().collect();
+    cached.sort_unstable();
+    assert_eq!(cached, [0, 1]);
+}
+
+/// A new generation shows other items: the sub-line scroll of the old one goes.
+#[test]
+fn new_generation_of_all_items_resets_sub_offset() {
+    let pool = pool_of(3);
+    let mut il = ItemList::default();
+    il.apply_processed(processed(Arc::clone(&pool), &[1, 2]));
+    (il.current, il.offset, il.sub_offset) = (1, 1, 4);
+    il.apply_processed(ProcessedItems {
+        all: Some(AllItems {
+            len: 3,
+            descending: false,
+        }),
+        generation: 1,
+        ..processed(pool, &[])
+    });
+    assert_eq!(il.sub_offset, 0);
+}
+
 #[test]
 fn render_discards_results_from_stale_generation() {
     let mut il = list(2);
