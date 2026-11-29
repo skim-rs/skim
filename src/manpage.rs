@@ -20,7 +20,7 @@ Available themes:
     * 16: dark base16 theme
     * bw: black & white theme
     * dark | default: dark 256color, default value
-    * all 4 catppuccin variants:
+    * all 4 catppuccin variants (with 3 per-term match colors: blue/red, green, mauve):
         * catppuccin-latte
         * catppuccin-macchiato
         * catppuccin-frappe

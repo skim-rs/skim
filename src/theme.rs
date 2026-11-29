@@ -241,11 +241,13 @@ impl ColorTheme {
         let red = Color::Rgb(243, 139, 168);
         let lavender = Color::Rgb(180, 190, 254);
         let sapphire = Color::Rgb(116, 199, 236);
+        let green = Color::Rgb(166, 227, 161);
+        let mauve = Color::Rgb(203, 166, 247);
         Self {
             normal: base.normal.fg(text),
-            matched: one(base.matched().fg(blue).underlined()),
+            matched: Arc::from([blue, green, mauve].map(|c| base.matched().fg(c).underlined())),
             current: base.current.bg(surface0),
-            current_match: one(base.current_match().fg(red).underlined()),
+            current_match: Arc::from([red, green, mauve].map(|c| base.current_match().fg(c).underlined())),
             query: base.query.fg(text),
             spinner: base.spinner.fg(subtext1).bold(),
             info: base.info.fg(subtext1),
@@ -270,11 +272,13 @@ impl ColorTheme {
         let red = Color::Rgb(237, 135, 150);
         let lavender = Color::Rgb(183, 189, 248);
         let sapphire = Color::Rgb(125, 196, 228);
+        let green = Color::Rgb(166, 218, 149);
+        let mauve = Color::Rgb(198, 160, 246);
         Self {
             normal: base.normal.fg(text),
-            matched: one(base.matched().fg(blue).underlined()),
+            matched: Arc::from([blue, green, mauve].map(|c| base.matched().fg(c).underlined())),
             current: base.current.bg(surface0),
-            current_match: one(base.current_match().fg(red).underlined()),
+            current_match: Arc::from([red, green, mauve].map(|c| base.current_match().fg(c).underlined())),
             query: base.query.fg(text),
             spinner: base.spinner.fg(subtext1).bold(),
             info: base.info.fg(subtext1),
@@ -299,11 +303,13 @@ impl ColorTheme {
         let red = Color::Rgb(210, 15, 57);
         let lavender = Color::Rgb(114, 135, 253);
         let sapphire = Color::Rgb(32, 159, 181);
+        let green = Color::Rgb(64, 160, 43);
+        let mauve = Color::Rgb(136, 57, 239);
         Self {
             normal: base.normal.fg(text),
-            matched: one(base.matched().fg(blue).underlined()),
+            matched: Arc::from([blue, green, mauve].map(|c| base.matched().fg(c).underlined())),
             current: base.current.bg(surface0),
-            current_match: one(base.current_match().fg(red).underlined()),
+            current_match: Arc::from([red, green, mauve].map(|c| base.current_match().fg(c).underlined())),
             query: base.query.fg(text),
             spinner: base.spinner.fg(subtext1).bold(),
             info: base.info.fg(subtext1),
@@ -328,11 +334,13 @@ impl ColorTheme {
         let red = Color::Rgb(231, 130, 132);
         let lavender = Color::Rgb(186, 187, 241);
         let sapphire = Color::Rgb(133, 193, 220);
+        let green = Color::Rgb(166, 209, 137);
+        let mauve = Color::Rgb(202, 158, 230);
         Self {
             normal: base.normal.fg(text),
-            matched: one(base.matched().fg(blue).underlined()),
+            matched: Arc::from([blue, green, mauve].map(|c| base.matched().fg(c).underlined())),
             current: base.current.bg(surface0),
-            current_match: one(base.current_match().fg(red).underlined()),
+            current_match: Arc::from([red, green, mauve].map(|c| base.current_match().fg(c).underlined())),
             query: base.query.fg(text),
             spinner: base.spinner.fg(subtext1).bold(),
             info: base.info.fg(subtext1),

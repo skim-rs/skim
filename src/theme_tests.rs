@@ -542,10 +542,38 @@ fn current_match_palette_is_padded_from_matched() {
 
 #[test]
 fn default_themes_have_a_single_matched_style() {
-    for palette in ["none", "bw", "16", "dark", "light", "molokai", "catppuccin-mocha"] {
+    for palette in ["none", "bw", "16", "dark", "light", "molokai"] {
         let theme = ColorTheme::from_options(palette);
         assert_eq!(theme.matched.len(), 1, "{palette}");
         assert_eq!(theme.current_match.len(), 1, "{palette}");
+    }
+}
+
+#[test]
+#[allow(clippy::unreadable_literal)] // hex codes as written in the catppuccin palettes
+fn catppuccin_themes_have_three_matched_styles() {
+    // (flavor, blue, red, green, mauve) from the official catppuccin palettes
+    let flavors = [
+        ("catppuccin-mocha", 0x89b4fa, 0xf38ba8, 0xa6e3a1, 0xcba6f7),
+        ("catppuccin-macchiato", 0x8aadf4, 0xed8796, 0xa6da95, 0xc6a0f6),
+        ("catppuccin-frappe", 0x8caaee, 0xe78284, 0xa6d189, 0xca9ee6),
+        ("catppuccin-latte", 0x1e66f5, 0xd20f39, 0x40a02b, 0x8839ef),
+    ];
+    let rgb = |hex: u32| {
+        let [_, r, g, b] = hex.to_be_bytes();
+        Some(Color::Rgb(r, g, b))
+    };
+    for (flavor, blue, red, green, mauve) in flavors {
+        let theme = ColorTheme::from_options(flavor);
+        let fgs: Vec<_> = theme.matched.iter().map(|s| s.fg).collect();
+        assert_eq!(fgs, vec![rgb(blue), rgb(green), rgb(mauve)], "{flavor}");
+        let fgs: Vec<_> = theme.current_match.iter().map(|s| s.fg).collect();
+        assert_eq!(fgs, vec![rgb(red), rgb(green), rgb(mauve)], "{flavor}");
+        let all = theme.matched.iter().chain(theme.current_match.iter());
+        assert!(
+            all.clone().all(|s| s.add_modifier.contains(Modifier::UNDERLINED)),
+            "{flavor}"
+        );
     }
 }
 
