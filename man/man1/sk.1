@@ -1373,15 +1373,17 @@ Per\-term match colors:
 .br
     `\-\-color \*(Aqhl:magenta/green/blue,hl+:magenta:b/green:b/blue:b\*(Aq`.
 .br
-    A later `matched` / `current_match` replaces the whole list, truncating it when it is
+    A later `matched` / `current_match` foreground (`hl:...`, `hl\-fg:...`) replaces the whole
 .br
-    shorter. With a suffix, a single color applies to every entry of the list (`hl\-bg:236`
+    list, truncating it when it is shorter. With the other suffixes, a single color applies
 .br
-    sets the background of all of them). When `current_match` has fewer entries than
+    to every entry of the list (`hl\-bg:236` sets the background of all of them). When
 .br
-    `matched`, the missing ones take the first `current_match` entry with the foreground
+    `current_match` has fewer entries than `matched`, the missing ones take the first
 .br
-    of the matching `matched` entry, and the other way around.
+    `current_match` entry with the foreground of the matching `matched` entry, and the
+.br
+    other way around.
 .br
 
 .br

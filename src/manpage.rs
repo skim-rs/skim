@@ -57,11 +57,12 @@ Per-term match colors:
     own attrs. Each space-separated term of the query is highlighted with the next color
     of the list, cycling when there are more terms than colors. For instance
     `--color 'hl:magenta/green/blue,hl+:magenta:b/green:b/blue:b'`.
-    A later `matched` / `current_match` replaces the whole list, truncating it when it is
-    shorter. With a suffix, a single color applies to every entry of the list (`hl-bg:236`
-    sets the background of all of them). When `current_match` has fewer entries than
-    `matched`, the missing ones take the first `current_match` entry with the foreground
-    of the matching `matched` entry, and the other way around.
+    A later `matched` / `current_match` foreground (`hl:...`, `hl-fg:...`) replaces the whole
+    list, truncating it when it is shorter. With the other suffixes, a single color applies
+    to every entry of the list (`hl-bg:236` sets the background of all of them). When
+    `current_match` has fewer entries than `matched`, the missing ones take the first
+    `current_match` entry with the foreground of the matching `matched` entry, and the
+    other way around.
 
 Available attrs:
     * x | regular: resets the modifiers, use it before the others

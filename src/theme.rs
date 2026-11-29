@@ -442,7 +442,7 @@ fn with_first(list: &[Style], style: Style) -> Arc<[Style]> {
 
 /// Applies a `/`-separated list of specs to a style list.
 ///
-/// On the foreground layer (`hl:...`), the specs replace the list: it gets one entry per
+/// On the foreground layer (`hl:...` or `hl-fg:...`), the specs replace the list: it gets one entry per
 /// spec, each starting from the current first entry. On the other layers (`hl-bg:...`), a
 /// single spec applies to every entry, and a list of `n` specs applies to the first `n`
 /// entries, adding entries (copies of the first one) when the list is shorter.
