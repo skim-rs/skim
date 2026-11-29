@@ -442,12 +442,18 @@ fn with_first(list: &[Style], style: Style) -> Arc<[Style]> {
 
 /// Applies a `/`-separated list of specs to a style list.
 ///
-/// A single spec applies to every entry. A list of `n` specs applies to the first `n`
+/// On the foreground layer (`hl:...`), the specs replace the list: it gets one entry per
+/// spec, each starting from the current first entry. On the other layers (`hl-bg:...`), a
+/// single spec applies to every entry, and a list of `n` specs applies to the first `n`
 /// entries, adding entries (copies of the first one) when the list is shorter.
 fn set_palette(palette: &mut Arc<[Style]>, layer: &str, spec: &str) {
     let specs: Vec<_> = spec.split('/').map(parse_spec).collect();
-    let mut styles = palette.to_vec();
-    let first = styles.first().copied().unwrap_or_default();
+    let first = palette.first().copied().unwrap_or_default();
+    let mut styles = if layer == "fg" {
+        vec![first; specs.len()]
+    } else {
+        palette.to_vec()
+    };
     if let [(color, modifier)] = specs[..] {
         for style in &mut styles {
             set_style(style, layer, color, modifier);

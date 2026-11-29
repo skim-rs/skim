@@ -487,10 +487,31 @@ fn single_spec_applies_to_every_palette_entry() {
     assert_eq!(theme.matched.len(), 3);
     assert!(theme.matched.iter().all(|s| s.bg == Some(Color::Indexed(236))));
 
-    // A later single color overrides the whole palette, without shrinking it
-    let theme = ColorTheme::from_options("hl:1/2/3,hl:9");
-    assert_eq!(theme.matched.len(), 3);
-    assert!(theme.matched.iter().all(|s| s.fg == Some(Color::Indexed(9))));
+    // A later `hl` replaces the whole palette, truncating it
+    let theme = ColorTheme::from_options("hl:1/2/3,hl_bg:236,hl:9");
+    assert_eq!(theme.matched.len(), 1);
+    assert_eq!(theme.matched().fg, Some(Color::Indexed(9)));
+    assert_eq!(theme.matched().bg, Some(Color::Indexed(236)));
+    let theme = ColorTheme::from_options("hl:1/2/3,hl:4/5");
+    let fgs: Vec<_> = theme.matched.iter().map(|s| s.fg).collect();
+    assert_eq!(fgs, vec![Some(Color::Indexed(4)), Some(Color::Indexed(5))]);
+}
+
+#[test]
+fn shorter_hl_list_replaces_a_theme_palette() {
+    // catppuccin ships 3 entries: a 2-color override cycles over those 2 colors only
+    let theme = ColorTheme::from_options("catppuccin-mocha,hl:1/2,hl+:3/4");
+    for current in [false, true] {
+        let styles = theme.matched_styles(current);
+        assert_eq!(styles.len(), 2, "current: {current}");
+        // the theme's underline is kept
+        assert!(styles.iter().all(|s| s.add_modifier.contains(Modifier::UNDERLINED)));
+    }
+    let context = crate::DisplayContext {
+        matched_styles: theme.matched_styles(false),
+        ..Default::default()
+    };
+    assert_eq!(context.matched_style_for(2).fg, Some(Color::Indexed(1)));
 }
 
 #[test]

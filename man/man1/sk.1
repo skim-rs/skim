@@ -177,7 +177,7 @@ When set, normalize accents and other unicode diacritics/others
 \fB\-\-split\-match\fR [\fI<SPLIT_MATCH>...\fR]
 Enable split matching and set delimiter
 
-Split matching runs the matcher in splits: foo:bar will match all items matching foo, then :, then bar if the delimiter is present, or match normally if not. All the terms before the first delimiter of the query match the part of the items before their first delimiter, the terms after it match the rest: readme:foo, readme: foo and readme : foo are the same query.
+Split matching runs the matcher in splits: foo:bar will match all items matching foo, then :, then bar if the delimiter is present, or match normally if not. All the terms before the first delimiter of the query match the part of the items before their first delimiter, the terms after it match the rest: readme:foo, readme: foo and readme : foo are the same query. In an OR group, each alternative containing the delimiter is split on its own (a:b | x:y).
 .TP
 \fB\-\-last\-match\fR
 Prefer the last equally scoring match with the Arinae algorithm
@@ -1373,13 +1373,15 @@ Per\-term match colors:
 .br
     `\-\-color \*(Aqhl:magenta/green/blue,hl+:magenta:b/green:b/blue:b\*(Aq`.
 .br
-    A single color applies to every entry of the list (`hl\-bg:236` sets the background
+    A later `matched` / `current_match` replaces the whole list, truncating it when it is
 .br
-    of all of them). When `current_match` has fewer entries than `matched`, the missing
+    shorter. With a suffix, a single color applies to every entry of the list (`hl\-bg:236`
 .br
-    ones take the first `current_match` entry with the foreground of the matching
+    sets the background of all of them). When `current_match` has fewer entries than
 .br
-    `matched` entry, and the other way around.
+    `matched`, the missing ones take the first `current_match` entry with the foreground
+.br
+    of the matching `matched` entry, and the other way around.
 .br
 
 .br
