@@ -704,6 +704,29 @@ mod tests {
         }
     }
 
+    /// The wrapping engines rank every item with `match_rank`: it must equal `match_item`.
+    #[test]
+    fn wrapper_engines_match_rank_equals_match_item_rank() {
+        let options = SkimOptionsBuilder::default()
+            .split_match(':')
+            .normalize(true)
+            .tiebreak(vec![crate::RankCriteria::Begin, crate::RankCriteria::End])
+            .build()
+            .unwrap();
+        let factory = Matcher::create_engine_factory(&options);
+        for query in ["ab", "ab:cd", "é:f", "a | x", "ab cd"] {
+            let engine = factory.create_engine(query);
+            for text in ["xab:cd", "café:fé", "abc", "zz:ab", "a:b:c", "Ébc:dfx"] {
+                let text = text.to_string();
+                assert_eq!(
+                    engine.match_rank(&text),
+                    engine.match_item(&text).map(|result| result.rank),
+                    "{query:?} {text:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn tac_input_index_spans_incremental_batches() {
         let first: Vec<_> = (0..3).map(|index| input_index(true, 0, 3, index)).collect();

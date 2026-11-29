@@ -84,5 +84,7 @@ fn listen_remote_bindings() -> io::Result<()> {
 
     send(&name, "abort")?;
     assert_eq!(zellij.output()?, Vec::<String>::new());
+    // 130 is the abort status; a crash can also leave empty output.
+    assert_eq!(zellij.exit_code()?, 130);
     Ok(())
 }
