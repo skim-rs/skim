@@ -1,7 +1,6 @@
 use std::fmt::{Display, Error, Formatter};
 
-use crate::fuzzy_matcher::MatchIndices;
-use crate::{MatchEngine, MatchRange, MatchResult, Rank, SkimItem};
+use crate::{MatchEngine, MatchResult, Rank, SkimItem};
 
 //------------------------------------------------------------------------------
 // OrEngine, a combinator
@@ -77,37 +76,24 @@ impl AndEngine {
         self
     }
 
-    fn merge_matched_items(items: Vec<MatchResult>, text: &str) -> MatchResult {
-        let mut ranges = MatchIndices::new();
+    /// Sums the ranks of the terms, and tags the highlight of the i-th term with group `i`.
+    fn merge_matched_items(items: Vec<MatchResult>) -> MatchResult {
         let mut rank = crate::Rank {
             score: 0,
             begin: i32::MAX,
             end: i32::MIN,
             ..items[0].rank
         };
-        for item in items {
-            match item.matched_range {
-                MatchRange::ByteRange(..) => {
-                    ranges.extend(item.range_char_indices(text));
-                }
-                MatchRange::CharRange(start, end) => {
-                    ranges.extend(start..end);
-                }
-                MatchRange::Chars(vec) => {
-                    ranges.extend(vec.iter().copied());
-                }
-            }
-            rank.score = rank.score.saturating_add(item.rank.score);
-            rank.begin = rank.begin.min(item.rank.begin);
-            rank.end = rank.end.max(item.rank.end);
-        }
-
-        ranges.sort_unstable();
-        ranges.dedup();
-        MatchResult {
-            rank,
-            matched_range: MatchRange::Chars(ranges),
-        }
+        let matched_range = items
+            .into_iter()
+            .map(|item| {
+                rank.score = rank.score.saturating_add(item.rank.score);
+                rank.begin = rank.begin.min(item.rank.begin);
+                rank.end = rank.end.max(item.rank.end);
+                item.matched_range
+            })
+            .collect();
+        MatchResult { rank, matched_range }
     }
 }
 
@@ -127,7 +113,7 @@ impl MatchEngine for AndEngine {
         if results.is_empty() {
             None
         } else {
-            Some(Self::merge_matched_items(results, &item.text()))
+            Some(Self::merge_matched_items(results))
         }
     }
 

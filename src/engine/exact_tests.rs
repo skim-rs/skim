@@ -164,7 +164,7 @@ fn inverse_match_with_no_matching_range_does_not_match() {
 fn empty_query_matches_everything() {
     let e = engine("", ExactMatchingParam::default());
     let result = e.match_item(&"anything".to_string()).unwrap();
-    assert_eq!(result.matched_range, MatchRange::ByteRange(0, 0));
+    assert_eq!(result.matched_range, MatchRange::default());
 }
 
 #[test]

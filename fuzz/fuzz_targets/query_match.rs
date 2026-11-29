@@ -73,11 +73,21 @@ fuzz_target!(|input: QueryInput| {
     if let Some(result) = result {
         let matched_text = item.text();
         let num_chars = matched_text.chars().count();
-        for idx in result.range_char_indices(&matched_text) {
+        // Spans are sorted, non-empty, non-overlapping and inside the text.
+        let mut prev_end = 0;
+        for span in result.matched_range.spans() {
             assert!(
-                idx <= num_chars,
-                "matched char index {idx} out of bounds ({num_chars} chars)"
+                span.start >= prev_end && span.start < span.end,
+                "malformed spans {:?}",
+                result.matched_range
             );
+            assert!(
+                span.end <= num_chars,
+                "matched chars {}..{} out of bounds ({num_chars} chars)",
+                span.start,
+                span.end
+            );
+            prev_end = span.end;
         }
     }
 });

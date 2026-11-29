@@ -1,4 +1,5 @@
 use super::*;
+use crate::MatchRange;
 use crate::engine::exact::{ExactEngine, ExactMatchingParam};
 
 fn exact(query: &str) -> Box<dyn MatchEngine> {
@@ -33,11 +34,15 @@ fn and_engine_single_engine_fast_path() {
 #[test]
 fn and_engine_requires_all_subengines_to_match() {
     let engine = AndEngine::builder().engines(vec![exact("foo"), exact("bar")]).build();
-    // Both substrings present -> matched, ranges merged.
-    let result = engine.match_item(&"foo and bar".to_string());
-    assert!(result.is_some());
-    let result = result.unwrap();
-    assert!(matches!(result.matched_range, MatchRange::Chars(_)));
+    // Both substrings present -> matched, each term highlighted with its own group.
+    let result = engine.match_item(&"foo and bar".to_string()).unwrap();
+    let spans: Vec<_> = result
+        .matched_range
+        .spans()
+        .iter()
+        .map(|s| (s.start, s.end, s.group))
+        .collect();
+    assert_eq!(spans, vec![(0, 3, 0), (8, 11, 1)]);
 
     // Missing one substring -> no match.
     assert!(engine.match_item(&"foo only".to_string()).is_none());
@@ -89,31 +94,26 @@ fn result(range: MatchRange, score: i32, begin: i32, end: i32) -> MatchResult {
 }
 
 #[test]
-fn merge_handles_char_range_and_chars_variants() {
-    // CharRange expands to its index span; Chars copies indices verbatim.
+fn merge_tags_each_term_with_its_group() {
     // Scores are summed and begin/end take the widest span.
-    let merged = AndEngine::merge_matched_items(
-        vec![
-            result(MatchRange::CharRange(0, 2), 5, 0, 2),
-            result(MatchRange::Chars(vec![4, 5]), 3, 4, 5),
-        ],
-        "abcdef",
-    );
+    let merged = AndEngine::merge_matched_items(vec![
+        result(MatchRange::from_char_range(0..2), 5, 0, 2),
+        result(MatchRange::from_char_indices([4, 5]), 3, 4, 5),
+    ]);
     assert_eq!(merged.rank.score, 8);
     assert_eq!(merged.rank.begin, 0);
     assert_eq!(merged.rank.end, 5);
-    assert_eq!(merged.matched_range, MatchRange::Chars(vec![0, 1, 4, 5]));
+    let chars: Vec<_> = merged.matched_range.char_indices().collect();
+    assert_eq!(chars, vec![(0, 0), (1, 0), (4, 1), (5, 1)]);
 }
 
 #[test]
 fn merge_dedups_and_sorts_overlapping_ranges() {
-    let merged = AndEngine::merge_matched_items(
-        vec![
-            result(MatchRange::Chars(vec![3, 1]), 1, 1, 3),
-            result(MatchRange::CharRange(1, 3), 1, 1, 3),
-        ],
-        "abcdef",
-    );
-    // Sorted and de-duplicated union of {3,1} and {1,2}.
-    assert_eq!(merged.matched_range, MatchRange::Chars(vec![1, 2, 3]));
+    let merged = AndEngine::merge_matched_items(vec![
+        result(MatchRange::from_char_indices([3, 1]), 1, 1, 3),
+        result(MatchRange::from_char_range(1..3), 1, 1, 3),
+    ]);
+    // Sorted union of {3,1} and {1,2}; char 1 matches both terms and goes to the first.
+    let chars: Vec<_> = merged.matched_range.char_indices().collect();
+    assert_eq!(chars, vec![(1, 0), (2, 1), (3, 0)]);
 }

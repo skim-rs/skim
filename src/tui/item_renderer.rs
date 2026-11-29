@@ -103,16 +103,13 @@ impl<'a> ItemRenderer<'a> {
             match item.item.hidden_ranges() {
                 Some(hidden) if !hidden.is_empty() => {
                     let (visible, map) = crate::helper::item::project_visible_text(item_text.as_ref(), hidden);
-                    let matches = Self::display_matches(matched_range);
-                    let indices = crate::helper::item::project_match_indices(item_text.as_ref(), &matches, &map);
-                    let (start, end) = match (indices.first(), indices.last()) {
-                        (Some(first), Some(last)) => (*first, *last + 1),
-                        _ => (0, 0),
-                    };
+                    let (start, end) = matched_range
+                        .and_then(|m| crate::helper::item::project_matches(m, &map).bounds())
+                        .unwrap_or_default();
                     (std::borrow::Cow::Owned(visible), start, end)
                 }
                 _ => {
-                    let (start, end) = Self::matched_range(item_text.as_ref(), matched_range);
+                    let (start, end) = matched_range.and_then(MatchRange::bounds).unwrap_or_default();
                     (item_text, start, end)
                 }
             };
@@ -163,25 +160,6 @@ impl<'a> ItemRenderer<'a> {
             item_text.split(sep).collect()
         } else {
             vec![item_text]
-        }
-    }
-
-    fn matched_range(item_text: &str, matched_range: Option<&MatchRange>) -> (usize, usize) {
-        match matched_range {
-            Some(MatchRange::Chars(indices)) => {
-                if indices.is_empty() {
-                    (0, 0)
-                } else {
-                    (indices[0], indices[indices.len() - 1] + 1)
-                }
-            }
-            Some(MatchRange::ByteRange(start, end)) => {
-                let start_char = item_text[..*start].chars().count();
-                let len = item_text[*start..*end].chars().count();
-                (start_char, start_char + len)
-            }
-            Some(MatchRange::CharRange(start, end)) => (*start, *end),
-            None => (0, 0),
         }
     }
 
@@ -314,14 +292,10 @@ impl<'a> ItemRenderer<'a> {
         let first_sub_char_len = first_sub_line.chars().count();
         let dl = item.item.display(DisplayContext {
             score: item.score,
-            matches: Self::display_matches(matched_range),
+            matches: matched_range.cloned(),
             container_width: self.container_width,
             base_style: self.base_style(is_current),
-            matched_style: if is_current {
-                self.theme.current_match
-            } else {
-                self.theme.matched
-            },
+            matched_styles: self.theme.matched_styles(is_current),
         });
 
         // In multiline mode the first rendered line must be clipped to the first text sub-line.
@@ -351,15 +325,6 @@ impl<'a> ItemRenderer<'a> {
             let (shift, full_width, _, _) = self.calc_hscroll(sub_text, 0, 0);
             let scrolled = self.apply_hscroll(raw, shift, full_width);
             Self::into_static_line(scrolled)
-        }
-    }
-
-    fn display_matches(matched_range: Option<&MatchRange>) -> crate::Matches {
-        match matched_range {
-            Some(MatchRange::ByteRange(start, end)) => crate::Matches::ByteRange(*start, *end),
-            Some(MatchRange::CharRange(start, end)) => crate::Matches::CharRange(*start, *end),
-            Some(MatchRange::Chars(chars)) => crate::Matches::CharIndices(chars.clone()),
-            None => crate::Matches::None,
         }
     }
 

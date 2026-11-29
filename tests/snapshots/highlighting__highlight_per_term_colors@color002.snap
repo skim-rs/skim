@@ -1,0 +1,17 @@
+---
+source: tests/highlighting.rs
+description: "input: items [\"src/tui/app.rs\", \"src/lib.rs\", \"tests/tui.rs\"]\noptions: --color=hl:1/2/3,hl+:4/5/6"
+---
+(20, 0..1) " " fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 8..11) "tui" fg=Indexed(2) bg=Indexed(0)
+(20, 12..14) "rs" fg=Indexed(1) bg=Indexed(0)
+(21, 0..1) ">" fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..6) "src/" bg=Indexed(236)
+(21, 6..9) "tui" fg=Indexed(5) bg=Indexed(236)
+(21, 9..14) "/app." bg=Indexed(236)
+(21, 14..16) "rs" fg=Indexed(4) bg=Indexed(236)
+(22, 0..5) "  2/3" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)

@@ -2,7 +2,7 @@
 //! Including the `DefaultSkimItem`
 use crate::field::{FieldRange, parse_matching_fields, parse_transform_fields};
 use crate::tui::util::merge_styles;
-use crate::{DisplayContext, Matches, SkimItem};
+use crate::{DisplayContext, MatchRange, SkimItem};
 use ansi_to_tui::IntoText;
 use ratatui::text::{Line, Span};
 use regex::Regex;
@@ -320,10 +320,7 @@ impl SkimItem for DefaultSkimItem {
         self.hidden_ranges()
     }
 
-    // The display function handles ANSI stripping, field highlighting, and match
-    // rendering in a single pass; splitting it would require duplicating context handling.
-    #[allow(clippy::too_many_lines)]
-    fn display(&self, context: DisplayContext) -> Line<'_> {
+    fn display(&self, mut context: DisplayContext) -> Line<'_> {
         // If we have ANSI info, we need to handle ANSI codes properly and map matches
         if self.ansi_info().is_some() {
             // Parse the ANSI text using ansi-to-tui to get proper styled spans
@@ -338,186 +335,34 @@ impl SkimItem for DefaultSkimItem {
 
             // When fields are hidden (--hide-nth), drop the hidden characters from the
             // parsed spans while preserving their ANSI styling, and remap the match
-            // positions into the resulting visible coordinate space. The remaining
-            // highlighting logic then runs unchanged on visible-coordinate CharIndices.
+            // positions into the resulting visible coordinate space.
             let (all_spans, matches) = if let Some(hidden) = self.hidden_ranges() {
-                let stripped = self.text();
-                let (_, map) = project_visible_text(stripped.as_ref(), hidden);
+                let (_, map) = project_visible_text(self.text().as_ref(), hidden);
                 let visible_spans = retain_visible_spans(all_spans, &map);
-                let indices = project_match_indices(stripped.as_ref(), &context.matches, &map);
-                (visible_spans, Matches::CharIndices(indices))
+                let matches = project_matches(&context.matches.take().unwrap_or_default(), &map);
+                (visible_spans, matches)
+            } else if let Some(matches) = context.matches.take() {
+                (all_spans, matches)
             } else {
-                (all_spans, context.matches.clone())
+                return Line::from(all_spans);
             };
 
-            // Now apply highlighting based on matched positions
-            // We need to map match positions from stripped text to original text
-            match matches {
-                crate::Matches::CharIndices(ref indices) => {
-                    // Indices are already in stripped text coordinates (same as parsed ANSI text)
-                    // No need to remap since both matching and ANSI parsing strip the codes
-                    let highlight_positions: std::collections::HashSet<usize> = indices.iter().copied().collect();
-
-                    // Apply highlighting to characters at those positions
-                    let mut new_spans = Vec::new();
-                    let mut char_idx = 0;
-
-                    for span in all_spans {
-                        let mut current_content = String::new();
-                        let mut highlighted_content = String::new();
-                        let base_style = span.style;
-
-                        for ch in span.content.chars() {
-                            if highlight_positions.contains(&char_idx) {
-                                // Flush normal content if any
-                                if !current_content.is_empty() {
-                                    // Combine ANSI style with context base_style
-                                    new_spans.push(Span::styled(
-                                        current_content.clone(),
-                                        merge_styles(context.base_style, base_style),
-                                    ));
-                                    current_content.clear();
-                                }
-                                highlighted_content.push(ch);
-                            } else {
-                                // Flush highlighted content if any
-                                if !highlighted_content.is_empty() {
-                                    // Combine styles: use highlight bg, preserve ANSI fg and modifiers
-                                    new_spans.push(Span::styled(
-                                        highlighted_content.clone(),
-                                        merge_styles(base_style, context.matched_style),
-                                    ));
-                                    highlighted_content.clear();
-                                }
-                                current_content.push(ch);
-                            }
-                            char_idx += 1;
-                        }
-
-                        // Flush remaining content
-                        if !current_content.is_empty() {
-                            // Combine ANSI style with context base_style
-                            new_spans.push(Span::styled(
-                                current_content,
-                                merge_styles(context.base_style, base_style),
-                            ));
-                        }
-                        if !highlighted_content.is_empty() {
-                            // Combine styles: use highlight bg, preserve ANSI fg and modifiers
-                            new_spans.push(Span::styled(
-                                highlighted_content,
-                                merge_styles(base_style, context.matched_style),
-                            ));
-                        }
-                    }
-
-                    Line::from(new_spans)
-                }
-                crate::Matches::CharRange(start, end) => {
-                    // Positions are already in stripped text coordinates (same as parsed ANSI text)
-                    // No need to remap since both matching and ANSI parsing strip the codes
-
-                    // Apply highlighting to the range
-                    let mut new_spans = Vec::new();
-                    let mut char_idx = 0;
-
-                    for span in all_spans {
-                        let mut before = String::new();
-                        let mut highlighted = String::new();
-                        let mut after = String::new();
-                        let base_style = span.style;
-
-                        for ch in span.content.chars() {
-                            if char_idx < start {
-                                before.push(ch);
-                            } else if char_idx < end {
-                                highlighted.push(ch);
-                            } else {
-                                after.push(ch);
-                            }
-                            char_idx += 1;
-                        }
-
-                        if !before.is_empty() {
-                            // Combine ANSI style with context base_style
-                            new_spans.push(Span::styled(before, merge_styles(context.base_style, base_style)));
-                        }
-                        if !highlighted.is_empty() {
-                            // Combine ANSI style with context matched_style
-                            new_spans.push(Span::styled(
-                                highlighted,
-                                merge_styles(base_style, context.matched_style),
-                            ));
-                        }
-                        if !after.is_empty() {
-                            // Combine ANSI style with context base_style
-                            new_spans.push(Span::styled(after, merge_styles(context.base_style, base_style)));
-                        }
-                    }
-
-                    Line::from(new_spans)
-                }
-                crate::Matches::ByteRange(start, end) => {
-                    // Convert byte positions to char positions in stripped text
-                    let stripped = self.stripped_text().unwrap();
-                    let char_start = stripped.get(0..start).map_or(0, |s| s.chars().count());
-                    let char_end = stripped
-                        .get(0..end)
-                        .map_or(stripped.chars().count(), |s| s.chars().count());
-
-                    // Apply highlighting to the range
-                    let mut new_spans = Vec::new();
-                    let mut char_idx = 0;
-
-                    for span in all_spans {
-                        let mut before = String::new();
-                        let mut highlighted = String::new();
-                        let mut after = String::new();
-                        let base_style = span.style;
-
-                        for ch in span.content.chars() {
-                            if char_idx < char_start {
-                                before.push(ch);
-                            } else if char_idx < char_end {
-                                highlighted.push(ch);
-                            } else {
-                                after.push(ch);
-                            }
-                            char_idx += 1;
-                        }
-
-                        if !before.is_empty() {
-                            // Combine ANSI style with context base_style
-                            new_spans.push(Span::styled(before, merge_styles(context.base_style, base_style)));
-                        }
-                        if !highlighted.is_empty() {
-                            // Combine ANSI style with context matched_style
-                            new_spans.push(Span::styled(
-                                highlighted,
-                                merge_styles(base_style, context.matched_style),
-                            ));
-                        }
-                        if !after.is_empty() {
-                            // Combine ANSI style with context base_style
-                            new_spans.push(Span::styled(after, merge_styles(context.base_style, base_style)));
-                        }
-                    }
-
-                    Line::from(new_spans)
-                }
-                crate::Matches::None => Line::from(all_spans),
-            }
+            // Match positions are char indices in the stripped text, which is also the
+            // text of the parsed spans. Keep the ANSI colors outside of the matches, and
+            // their fg and modifiers inside (merged with the matched style).
+            crate::highlight(
+                all_spans,
+                &matches,
+                |ansi| merge_styles(context.base_style, ansi),
+                |ansi, group| merge_styles(ansi, context.matched_style_for(group)),
+            )
         } else if let Some(hidden) = self.hidden_ranges() {
             // Non-ANSI hidden path: remove the hidden characters and remap the match
             // highlight positions into the visible coordinate space.
             let (visible, map) = project_visible_text(&self.text, hidden);
-            let indices = project_match_indices(&self.text, &context.matches, &map);
             DisplayContext {
-                score: context.score,
-                matches: Matches::CharIndices(indices),
-                container_width: context.container_width,
-                base_style: context.base_style,
-                matched_style: context.matched_style,
+                matches: Some(project_matches(&context.matches.take().unwrap_or_default(), &map)),
+                ..context
             }
             .to_line(Cow::Owned(visible))
         } else {
@@ -701,32 +546,13 @@ pub(crate) fn retain_visible_spans(spans: Vec<Span<'_>>, map: &[Option<usize>]) 
     out
 }
 
-/// Convert the matched character positions of `matches` (in full-text coordinates)
-/// into visible-text char indices, dropping any that fall inside hidden ranges.
+/// Convert `matches` (in full-text char coordinates) into visible-text coordinates,
+/// dropping the chars that fall inside hidden ranges.
 ///
-/// `map` is the per-char index map produced by [`project_visible_text`]. The result
-/// is sorted ascending and deduplicated, ready to feed a `Matches::CharIndices`.
+/// `map` is the per-char index map produced by [`project_visible_text`].
 #[must_use]
-pub(crate) fn project_match_indices(text: &str, matches: &Matches, map: &[Option<usize>]) -> Vec<usize> {
-    let full_indices: Vec<usize> = match matches {
-        Matches::CharIndices(indices) => indices.clone(),
-        Matches::CharRange(start, end) => (*start..*end).collect(),
-        Matches::ByteRange(start, end) => text
-            .char_indices()
-            .enumerate()
-            .filter(|(_, (byte_pos, _))| *byte_pos >= *start && *byte_pos < *end)
-            .map(|(char_idx, _)| char_idx)
-            .collect(),
-        Matches::None => Vec::new(),
-    };
-
-    let mut visible: Vec<usize> = full_indices
-        .into_iter()
-        .filter_map(|ci| map.get(ci).copied().flatten())
-        .collect();
-    visible.sort_unstable();
-    visible.dedup();
-    visible
+pub(crate) fn project_matches(matches: &MatchRange, map: &[Option<usize>]) -> MatchRange {
+    matches.map_chars(|i| map.get(i).copied().flatten())
 }
 
 #[cfg(test)]

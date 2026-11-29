@@ -69,7 +69,7 @@ impl MatchEngine for RegexEngine {
 
         Some(MatchResult {
             rank: self.rank_builder.build_rank(score, begin, end, &item_text),
-            matched_range: MatchRange::ByteRange(begin, end),
+            matched_range: MatchRange::from_byte_range(&item_text, begin..end),
         })
     }
 }
@@ -99,7 +99,7 @@ mod tests {
     fn matches_regex_pattern() {
         let e = engine("ba.", CaseMatching::Respect);
         let result = e.match_item(&"foobar".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::ByteRange(3, 6));
+        assert_eq!(result.matched_range, MatchRange::from_char_range(3..6));
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
         // to a zero-length match for every item.
         let e = engine("(", CaseMatching::Respect);
         let result = e.match_item(&"abc".to_string()).unwrap();
-        assert_eq!(result.matched_range, MatchRange::ByteRange(0, 0));
+        assert_eq!(result.matched_range, MatchRange::default());
     }
 
     #[test]

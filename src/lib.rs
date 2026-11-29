@@ -68,12 +68,12 @@ use std::fmt::Display;
 use std::process::Command;
 use std::sync::Arc;
 
-use crate::fuzzy_matcher::MatchIndices;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 pub use crate::engine::fuzzy::FuzzyAlgorithm;
 pub use crate::item::RankCriteria;
+pub use crate::match_range::{MatchRange, MatchSpan, highlight};
 pub use crate::options::SkimOptions;
 pub use crate::output::{BinOptions, SkimOutput};
 pub use crate::skim::*;
@@ -87,6 +87,7 @@ pub mod field;
 pub mod fuzzy_matcher;
 pub mod helper;
 pub mod item;
+pub mod match_range;
 pub mod matcher;
 pub mod options;
 mod output;
@@ -153,106 +154,70 @@ impl<T: Any> AsAny for T {
 
 //------------------------------------------------------------------------------
 // Display Context
-#[derive(Default, Debug, Clone)]
-/// Represents how a query matches an item
-pub enum Matches {
-    /// No matches
-    #[default]
-    None,
-    /// Matches at specific character indices
-    CharIndices(MatchIndices),
-    /// Matches in a character range (start, end)
-    CharRange(usize, usize),
-    /// Matches in a byte range (start, end)
-    ByteRange(usize, usize),
-}
-
-#[derive(Default, Clone)]
+#[derive(Clone)]
 /// Context information for displaying an item
 pub struct DisplayContext {
     /// The match score for this item
     pub score: i32,
-    /// Where the query matched in the item
-    pub matches: Matches,
+    /// Where the query matched in the item. `None` when the item is not matched
+    /// against the query (e.g. header lines): ANSI items then keep their own styles as is.
+    pub matches: Option<MatchRange>,
     /// The width of the container to display in
     pub container_width: usize,
     /// The base style to apply to non-matched portions
     pub base_style: Style,
-    /// The style to apply to matched portions
-    pub matched_style: Style,
+    /// The styles to apply to matched portions, one per query term: the chars matched by
+    /// the i-th term use `matched_styles[i % len]`. See [`DisplayContext::matched_style`].
+    pub matched_styles: Arc<[Style]>,
+}
+
+impl Default for DisplayContext {
+    /// No matches, a score of 0, a width of 80, and default base and matched styles.
+    fn default() -> Self {
+        Self {
+            score: 0,
+            matches: None,
+            container_width: 80,
+            base_style: Style::default(),
+            matched_styles: Arc::from([Style::default()]),
+        }
+    }
 }
 
 impl DisplayContext {
-    /// Converts the context and text into a styled `Line` with highlighted matches
-    ///
-    /// # Panics
-    ///
-    /// Panics if the byte ranges in `Matches::ByteRange` do not align with valid UTF-8 boundaries.
+    /// The style of the chars matched by the first query term.
     #[must_use]
-    pub fn to_line(self, cow: Cow<str>) -> Line {
-        let text: String = cow.into_owned();
+    pub fn matched_style(&self) -> Style {
+        self.matched_styles.first().copied().unwrap_or_default()
+    }
 
-        // Combine base_style with match style for highlighted text
-        // Match style takes precedence for fg, but inherits bg from base if not set
-        match &self.matches {
-            Matches::CharIndices(indices) => {
-                let mut res = Line::default();
-                let mut chars = text.chars();
-                let mut prev_index = 0;
-                for &index in indices {
-                    let span_content = chars.by_ref().take(index - prev_index);
-                    res.push_span(Span::styled(span_content.collect::<String>(), self.base_style));
-                    let highlighted_char = chars.next().unwrap_or_default().to_string();
+    /// Sets the style of the chars matched by the first query term, keeping the others.
+    pub fn set_matched_style(&mut self, style: Style) {
+        self.matched_styles = std::iter::once(style)
+            .chain(self.matched_styles.iter().skip(1).copied())
+            .collect();
+    }
 
-                    res.push_span(Span::styled(
-                        highlighted_char,
-                        self.base_style.patch(self.matched_style),
-                    ));
-                    prev_index = index + 1;
-                }
-                res.push_span(Span::styled(chars.collect::<String>(), self.base_style));
-                res
-            }
-            // AnsiString::from((context.text, indices, context.highlight_attr)),
-            #[allow(clippy::cast_possible_truncation)]
-            Matches::CharRange(start, end) => {
-                let mut chars = text.chars();
-                let mut res = Line::default();
-                res.push_span(Span::styled(
-                    chars.by_ref().take(*start).collect::<String>(),
-                    self.base_style,
-                ));
-                let highlighted_text = chars.by_ref().take(*end - *start).collect::<String>();
-
-                res.push_span(Span::styled(
-                    highlighted_text,
-                    self.base_style.patch(self.matched_style),
-                ));
-                res.push_span(Span::styled(chars.collect::<String>(), self.base_style));
-                res
-            }
-            Matches::ByteRange(start, end) => {
-                let mut bytes = text.bytes();
-                let mut res = Line::default();
-                res.push_span(Span::styled(
-                    String::from_utf8(bytes.by_ref().take(*start).collect()).unwrap(),
-                    self.base_style,
-                ));
-                let highlighted_bytes = bytes.by_ref().take(*end - *start).collect();
-                let highlighted_text = String::from_utf8(highlighted_bytes).unwrap();
-
-                res.push_span(Span::styled(
-                    highlighted_text,
-                    self.base_style.patch(self.matched_style),
-                ));
-                res.push_span(Span::styled(
-                    String::from_utf8(bytes.collect()).unwrap(),
-                    self.base_style,
-                ));
-                res
-            }
-            Matches::None => Line::from(vec![Span::styled(text, self.base_style)]),
+    /// The style of the chars matched by the query term `group`, cycling over
+    /// `matched_styles`.
+    #[must_use]
+    pub fn matched_style_for(&self, group: u16) -> Style {
+        match self.matched_styles.len() {
+            0 => Style::default(),
+            len => self.matched_styles[usize::from(group) % len],
         }
+    }
+
+    /// Converts the context and text into a styled `Line` with highlighted matches
+    #[must_use]
+    pub fn to_line(mut self, cow: Cow<str>) -> Line {
+        // Match style takes precedence, but inherits from the base style what it does not set
+        highlight(
+            [Span::styled(cow, self.base_style)],
+            &self.matches.take().unwrap_or_default(),
+            |style| style,
+            |style, group| style.patch(self.matched_style_for(group)),
+        )
     }
 }
 
@@ -352,18 +317,6 @@ impl From<usize> for Typos {
     }
 }
 
-/// Represents the range of a match in an item
-#[derive(PartialEq, Eq, Clone, Debug)]
-pub enum MatchRange {
-    /// Range of bytes (start, end)
-    ByteRange(usize, usize),
-    /// Range of character indices (start, end) — used by fuzzy matchers that
-    /// operate on `char` arrays rather than raw bytes.
-    CharRange(usize, usize),
-    /// Individual character indices that matched
-    Chars(MatchIndices),
-}
-
 /// Rank stores the raw match measurements used for sorting results.
 ///
 /// Named fields preserve the semantic meaning of each value. The actual
@@ -394,22 +347,6 @@ pub struct MatchResult {
     pub rank: Rank,
     /// The range where the match occurred
     pub matched_range: MatchRange,
-}
-
-impl MatchResult {
-    #[must_use]
-    /// Converts the match range to character indices
-    pub fn range_char_indices(&self, text: &str) -> MatchIndices {
-        match &self.matched_range {
-            &MatchRange::ByteRange(start, end) => {
-                let first = text[..start].chars().count();
-                let last = first + text[start..end].chars().count();
-                (first..last).collect()
-            }
-            &MatchRange::CharRange(start, end) => (start..end).collect(),
-            MatchRange::Chars(vec) => vec.clone(),
-        }
-    }
 }
 
 /// A matching engine that can match queries against items
