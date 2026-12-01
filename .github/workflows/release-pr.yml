@@ -26,7 +26,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: git-cliff
       - id: version
@@ -106,7 +106,7 @@ jobs:
           git commit -m "release: v$VERSION"
       # Mint the write token only on this fresh runner, after repository code has finished executing.
       - id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.SKIM_RS_BOT_CLIENT_ID }}
           private-key: ${{ secrets.SKIM_RS_BOT_PRIVATE_KEY }}
@@ -162,7 +162,7 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
       # No checked-out code runs after this repository-scoped, contents-only token is minted.
       - id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.SKIM_RS_BOT_CLIENT_ID }}
           private-key: ${{ secrets.SKIM_RS_BOT_PRIVATE_KEY }}
