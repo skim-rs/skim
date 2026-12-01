@@ -719,3 +719,21 @@ fn ansi_item_matched_style_after_sgr_reset() {
         ]
     );
 }
+
+#[test]
+fn ansi_item_matched_reset_color_keeps_ansi_color() {
+    use ratatui::style::{Color, Modifier, Style};
+    // A `-1` (`Color::Reset`) in the matched style (`--color matched:-1`) means "keep the
+    // item's own ANSI color" for ANSI items, not "use the terminal default".
+    let matched = Style::new()
+        .fg(Color::Reset)
+        .bg(Color::Reset)
+        .add_modifier(Modifier::BOLD);
+    assert_eq!(
+        display_ansi("\x1b[32;45mAB", Style::new(), matched, [0]),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Magenta).bold()),
+            ('B', Style::new().fg(Color::Green).bg(Color::Magenta)),
+        ]
+    );
+}
