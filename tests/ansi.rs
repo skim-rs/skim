@@ -94,3 +94,16 @@ insta_test!(
         @snap_color;
     }
 );
+
+// `-1` in the matched style keeps the item's own ANSI colors on the matched chars
+// instead of switching them to the terminal default; the modifier still applies.
+insta_test!(
+    test_ansi_matched_reset_keeps_ansi_color,
+    @bytes b"\x1b[32;45mabc\x1b[0m\nother\n",
+    &["--ansi", "--color", "matched:-1:bold,matched_bg:-1,current_match:-1:underlined,current_match_bg:-1"],
+    {
+        @type "b";
+        @snap;
+        @snap_color;
+    }
+);
