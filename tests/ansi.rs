@@ -74,3 +74,23 @@ insta_test!(
         @snap_color;
     }
 );
+
+// Theme styles compose with the ANSI styles of the prompt, header and items: the ANSI
+// colors win where they are set, and the theme applies again after `ESC[0m` / `ESC[39m` /
+// `ESC[49m` and keeps its modifiers across the ANSI "off" codes (`ESC[22m`, `ESC[24m`).
+// The color snapshot pins the themed fg/bg/modifiers on the text past those codes.
+insta_test!(
+    test_ansi_theme_applies_after_reset,
+    @bytes b"\x1b[32;45mab\x1b[39mcd\x1b[0mef \x1b[1;4mgh\x1b[22;24mij\nother\n",
+    &[
+        "--ansi",
+        "--prompt", "\x1b[32mpr\x1b[0mompt\x1b[1m>\x1b[22m ",
+        "--header", "\x1b[33;44mhe\x1b[49mad\x1b[0mer",
+        "--color", "prompt:1:underlined,header:5:italic,header_bg:6,current:4:bold,current_bg:3,matched:1,current_match:2",
+    ],
+    {
+        @type "f";
+        @snap;
+        @snap_color;
+    }
+);
