@@ -1,0 +1,23 @@
+---
+source: tests/ansi.rs
+description: "input: bytes b\"\\x1b[32;45mab\\x1b[39mcd\\x1b[0mef \\x1b[1;4mgh\\x1b[22;24mij\\nother\\n\"\noptions: --ansi --prompt \u001b[32mpr\u001b[0mompt\u001b[1m>\u001b[22m  --header \u001b[33;44mhe\u001b[49mad\u001b[0mer --color prompt:1:underlined,header:5:italic,header_bg:6,current:4:bold,current_bg:3,matched:1,current_match:2"
+---
+(20, 0..1) ">" fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 2..4) "ab" fg=Green bg=Magenta mod=BOLD
+(20, 4..6) "cd" fg=Indexed(4) bg=Magenta mod=BOLD
+(20, 6..7) "e" fg=Indexed(4) bg=Indexed(3) mod=BOLD
+(20, 7..8) "f" fg=Indexed(2) bg=Indexed(236)
+(20, 8..9) " " fg=Indexed(4) bg=Indexed(3) mod=BOLD
+(20, 9..11) "gh" fg=Indexed(4) bg=Indexed(3) mod=BOLD | UNDERLINED
+(20, 11..13) "ij" fg=Indexed(4) bg=Indexed(3) mod=BOLD
+(21, 0..2) "  " fg=Indexed(5) bg=Indexed(6) mod=ITALIC
+(21, 2..4) "he" fg=Yellow bg=Blue mod=ITALIC
+(21, 4..6) "ad" fg=Yellow bg=Indexed(6) mod=ITALIC
+(21, 6..80) "er                                                                        " fg=Indexed(5) bg=Indexed(6) mod=ITALIC
+(22, 0..5) "  1/2" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "pr" fg=Green mod=UNDERLINED
+(23, 2..6) "ompt" fg=Indexed(1) mod=UNDERLINED
+(23, 6..7) ">" fg=Indexed(1) mod=BOLD | UNDERLINED
+(23, 7..8) " " fg=Indexed(1) mod=UNDERLINED
