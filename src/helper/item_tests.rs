@@ -630,3 +630,110 @@ fn test_hidden_field_ansi_highlight_remapped() {
     assert!(line.spans.iter().any(|span| span.style.bg == Some(Color::Yellow)));
     assert!(line.spans.iter().any(|span| span.style.fg == Some(Color::Red)));
 }
+
+// The tests below pin how an ANSI item composes with the base (unmatched) and matched
+// styles of the `DisplayContext`. They guard the behaviour of `merge_styles`: replacing it
+// with a plain `Style::patch` on top of ansi-to-tui 8 makes them fail, because that version
+// parses `ESC[0m` / `ESC[39m` / `ESC[49m` into `Color::Reset` and the "off" codes into
+// `sub_modifier`s, which would wipe the base style instead of falling back to it.
+
+/// The style of each char of `line`, in order.
+fn char_styles(line: &ratatui::text::Line) -> Vec<(char, ratatui::style::Style)> {
+    line.spans
+        .iter()
+        .flat_map(|span| span.content.chars().map(move |c| (c, span.style)))
+        .collect()
+}
+
+/// Displays the ANSI `input` with the given base style, matched style and matched chars.
+fn display_ansi(
+    input: &str,
+    base_style: ratatui::style::Style,
+    matched_style: ratatui::style::Style,
+    matches: impl IntoIterator<Item = usize>,
+) -> Vec<(char, ratatui::style::Style)> {
+    use crate::{DisplayContext, MatchRange, SkimItem};
+    let item = DefaultSkimItem::new(input, true, &[], &[], &Regex::new(r"\s+").unwrap());
+    let context = DisplayContext {
+        matches: Some(MatchRange::from_char_indices(matches)),
+        base_style,
+        matched_styles: [matched_style].into(),
+        ..Default::default()
+    };
+    char_styles(&item.display(context))
+}
+
+#[test]
+fn ansi_item_base_style_applies_after_sgr_reset() {
+    use ratatui::style::{Color, Style};
+    let base = Style::new().fg(Color::Red).bg(Color::Blue).underlined();
+    assert_eq!(
+        display_ansi("\x1b[1;32mA\x1b[0mB", base, Style::new(), []),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Blue).underlined().bold()),
+            ('B', base),
+        ]
+    );
+}
+
+#[test]
+fn ansi_item_base_style_applies_after_default_color_codes() {
+    use ratatui::style::{Color, Style};
+    let base = Style::new().fg(Color::Red).bg(Color::Blue);
+    assert_eq!(
+        display_ansi("\x1b[32;45mA\x1b[39mB\x1b[49mC", base, Style::new(), []),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Magenta)),
+            ('B', Style::new().fg(Color::Red).bg(Color::Magenta)),
+            ('C', base),
+        ]
+    );
+}
+
+#[test]
+fn ansi_item_base_modifiers_survive_modifier_off_codes() {
+    use ratatui::style::{Color, Style};
+    let base = Style::new().fg(Color::Red).bold().underlined();
+    assert_eq!(
+        display_ansi("\x1b[1;4mA\x1b[22;24mB", base, Style::new(), []),
+        [('A', base), ('B', base)]
+    );
+}
+
+#[test]
+fn ansi_item_matched_style_after_sgr_reset() {
+    use ratatui::style::{Color, Modifier, Style};
+    // The matched style overrides what it sets and keeps the ANSI fg and modifiers
+    // otherwise. Past a reset there are no ANSI colors left to keep: the matched chars
+    // must not carry a `Reset` color or remove modifiers from what they are drawn over.
+    // (Matched chars use the ANSI style, not the base style, as their fallback.)
+    let base = Style::new().fg(Color::Red);
+    let matched = Style::new().bg(Color::Yellow).add_modifier(Modifier::BOLD);
+    assert_eq!(
+        display_ansi("\x1b[32;4mAB\x1b[0mCD", base, matched, [0, 2]),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Yellow).bold().underlined()),
+            ('B', Style::new().fg(Color::Green).underlined()),
+            ('C', matched),
+            ('D', base),
+        ]
+    );
+}
+
+#[test]
+fn ansi_item_matched_reset_color_keeps_ansi_color() {
+    use ratatui::style::{Color, Modifier, Style};
+    // A `-1` (`Color::Reset`) in the matched style (`--color matched:-1`) means "keep the
+    // item's own ANSI color" for ANSI items, not "use the terminal default".
+    let matched = Style::new()
+        .fg(Color::Reset)
+        .bg(Color::Reset)
+        .add_modifier(Modifier::BOLD);
+    assert_eq!(
+        display_ansi("\x1b[32;45mAB", Style::new(), matched, [0]),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Magenta).bold()),
+            ('B', Style::new().fg(Color::Green).bg(Color::Magenta)),
+        ]
+    );
+}

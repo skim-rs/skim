@@ -431,3 +431,110 @@ fn apply_child_env_unsets_then_sets() {
     )));
     assert!(env.contains(&(std::ffi::OsStr::new("SKIM_TEST_INHERITED"), None)));
 }
+
+// The tests below pin how a theme style (`--color prompt:…`, `header:…`) composes with the
+// ANSI styles of the text it is applied to. They guard the behaviour of `merge_styles`:
+// replacing it with a plain `Style::patch` on top of ansi-to-tui 8 makes them fail, because
+// that version parses `ESC[0m`, `ESC[39m`, `ESC[49m` and the `ESC[2x` "off" codes into
+// `Color::Reset` / `sub_modifier`s, which would wipe the theme instead of falling back to it.
+
+/// The style of each char of `line`, in order.
+fn char_styles(line: &Line) -> Vec<(char, Style)> {
+    line.spans
+        .iter()
+        .flat_map(|span| span.content.chars().map(move |c| (c, span.style)))
+        .collect()
+}
+
+/// Parses `input` as ANSI and applies `theme` to it with `style_line`.
+fn themed(input: &str, theme: Style) -> Vec<(char, Style)> {
+    let mut line = input.into_text().unwrap().lines[0].clone();
+    style_line(&mut line, theme);
+    char_styles(&line)
+}
+
+#[test]
+fn theme_applies_to_text_without_ansi_codes() {
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue).underlined();
+    assert_eq!(themed("ab", theme), [('a', theme), ('b', theme)]);
+}
+
+#[test]
+fn ansi_colors_override_theme_and_keep_its_modifiers() {
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue).underlined();
+    assert_eq!(
+        themed("\x1b[1;32;45mA", theme),
+        [(
+            'A',
+            Style::new().fg(Color::Green).bg(Color::Magenta).underlined().bold()
+        )]
+    );
+}
+
+#[test]
+fn theme_applies_again_after_sgr_reset() {
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue).underlined();
+    assert_eq!(
+        themed("\x1b[1;32;45mA\x1b[0mB", theme),
+        [
+            (
+                'A',
+                Style::new().fg(Color::Green).bg(Color::Magenta).underlined().bold()
+            ),
+            ('B', theme),
+        ]
+    );
+}
+
+#[test]
+fn theme_applies_again_after_empty_sgr() {
+    // `ESC[m` is a reset too.
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue).italic();
+    assert_eq!(
+        themed("\x1b[32mA\x1b[mB", theme),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Blue).italic()),
+            ('B', theme)
+        ]
+    );
+}
+
+#[test]
+fn theme_colors_apply_after_default_color_codes() {
+    // `ESC[39m` / `ESC[49m` go back to the default fg / bg, which is the theme's.
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue);
+    assert_eq!(
+        themed("\x1b[32;45mA\x1b[39mB\x1b[49mC", theme),
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Magenta)),
+            ('B', Style::new().fg(Color::Red).bg(Color::Magenta)),
+            ('C', theme),
+        ]
+    );
+}
+
+#[test]
+fn theme_modifiers_survive_ansi_modifier_off_codes() {
+    // The "off" codes only undo what the ANSI text turned on, not the theme's modifiers.
+    let theme = Style::new().fg(Color::Red).bold().underlined().italic();
+    assert_eq!(
+        themed("\x1b[1;4;3mA\x1b[22;24;23mB", theme),
+        [('A', theme), ('B', theme)]
+    );
+}
+
+#[test]
+fn theme_applies_after_reset_across_lines() {
+    let theme = Style::new().fg(Color::Red).bg(Color::Blue);
+    let mut text = "\x1b[32mA\x1b[0m\nB\n\x1b[33mC".into_text().unwrap();
+    style_text(&mut text, theme);
+    let styles: Vec<_> = text.lines.iter().flat_map(char_styles).collect();
+    assert_eq!(
+        styles,
+        [
+            ('A', Style::new().fg(Color::Green).bg(Color::Blue)),
+            ('B', theme),
+            ('C', Style::new().fg(Color::Yellow).bg(Color::Blue)),
+        ]
+    );
+}
