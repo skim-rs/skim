@@ -92,6 +92,7 @@ The skim project contains several components:
 | Fedora         | COPR            |   see below                  |
 | Gentoo         | Portage         | `emerge --ask app-misc/skim` |
 | Guix           | guix            | `guix install skim`          |
+| openSUSE       | zypper          |   see below                  |
 | Void           | XBPS            | `xbps-install -S skim`       |
 | Windows        | winget          | `winget install skim`        |
 | Windows        | Scoop           | `scoop install skim`         |
@@ -149,6 +150,12 @@ sudo dnf install skim
 
 Alternatively, `.rpm` packages are attached directly to every [release](https://github.com/skim-rs/skim/releases/latest).
 Download it and run `sudo rpm -i skim-*.x86_64.rpm`
+
+### openSUSE Tumbleweed
+
+```sh
+sudo zypper install skim
+```
 
 ## Manually
 
