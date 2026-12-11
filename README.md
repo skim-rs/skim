@@ -29,7 +29,7 @@
 We spend so much of our time navigating through files, lines, and commands. That's where Skim comes in!
 It's a powerful fuzzy finder designed to make your workflow faster and more efficient.
 
-[![skim demo](https://asciinema.org/a/pIfwazaM0mTHA8F7qRbjrqOnm.svg)](https://asciinema.org/a/pIfwazaM0mTHA8F7qRbjrqOnm)
+[![skim demo](https://asciinema.org/a/ZTAjfC2TQvF9FM0s.svg)](https://asciinema.org/a/ZTAjfC2TQvF9FM0s)
 
 Skim provides a single executable called `sk`. Think of it as a smarter alternative to tools like
 `grep` - once you try it, you'll wonder how you ever lived without it!
@@ -160,7 +160,7 @@ Any of the following applies:
     $ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/skim-rs/skim/releases/latest/download/skim-installer.sh | sh
     ```
 - Using Binary: Simply [download the sk executable](https://github.com/skim-rs/skim/releases) directly.
-- Install from [crates.io](https://crates.io/): `cargo install skim --features image` (drop `--features image` to skip image previews)
+- Install from [crates.io](https://crates.io/): `cargo install --locked skim` (add `--features image` to get image previews)
 - Build Manually:
     ```sh
     $ git clone --depth 1 git@github.com:skim-rs/skim.git ~/.skim
@@ -227,8 +227,6 @@ sk --ansi -i -c 'rg --color=always --line-number {q}'
 > **Note**: In these examples, `{q}` will be literally expanded to the current input query (wrapped in single quotes).
 > This means these examples will search for the exact query string, not fuzzily.
 > For fuzzy searching, pipe the command output into `sk` without using interactive mode.
-
-![interactive mode demo](https://cloud.githubusercontent.com/assets/1527040/21603930/655d859a-d1db-11e6-9fec-c25099d30a12.gif)
 
 ## Shell Bindings
 
