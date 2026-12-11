@@ -86,6 +86,8 @@ mod engine;
 pub mod field;
 pub mod fuzzy_matcher;
 pub mod helper;
+#[cfg(feature = "listen")]
+pub mod ipc;
 pub mod item;
 pub mod match_range;
 pub mod matcher;
