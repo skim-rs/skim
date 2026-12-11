@@ -114,7 +114,7 @@ jobs:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
         # Only the suites with feature-gated snapshots: the default run above covers the rest.
-        run: cargo nextest run --release --locked --profile ci --features frizbee,image --test matcher --test preview
+        run: cargo nextest run --release --locked --profile ci --features frizbee,image --lib --test matcher --test preview
       - name: Show snapshot diffs on failure
         if: failure()
         run: |

@@ -326,8 +326,12 @@ fn create_ipc_dir(base: &Path) -> Option<IpcDir> {
 }
 
 fn on_path(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
+    on_path_in(std::env::var_os("PATH").as_deref(), bin)
+}
+
+fn on_path_in(path: Option<&std::ffi::OsStr>, bin: &str) -> bool {
+    path.is_some_and(|path| {
+        std::env::split_paths(path).any(|dir| {
             let p = dir.join(bin);
             p.is_file() && access(&p, AccessFlags::X_OK).is_ok()
         })

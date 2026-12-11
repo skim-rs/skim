@@ -147,69 +147,61 @@ fn dir_with_file(name: &str, mode: u32) -> tempfile::TempDir {
 }
 
 // ── on_path ───────────────────────────────────────────────────────────────
+// Use an explicit PATH value: narrowing the process PATH would break tests that spawn `sh` in parallel.
 
 #[test]
-#[serial_test::serial]
 fn on_path_false_when_path_unset() {
-    let _path = EnvVar::set("PATH", None);
-    assert!(!on_path("sk-test-bin"));
+    assert!(!on_path_in(None, "sk-test-bin"));
 }
 
 #[test]
-#[serial_test::serial]
 fn on_path_true_when_executable_in_path() {
     let dir = dir_with_file("sk-test-bin", 0o755);
-    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
-    assert!(on_path("sk-test-bin"));
+    assert!(on_path_in(Some(dir.path().as_os_str()), "sk-test-bin"));
 }
 
 #[test]
-#[serial_test::serial]
 fn on_path_false_when_no_match() {
     let dir = dir_with_file("other-bin", 0o755);
-    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
-    assert!(!on_path("sk-test-bin"));
+    assert!(!on_path_in(Some(dir.path().as_os_str()), "sk-test-bin"));
 }
 
 #[test]
-#[serial_test::serial]
 fn on_path_false_when_not_executable() {
     let dir = dir_with_file("sk-test-bin", 0o644);
-    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
-    assert!(!on_path("sk-test-bin"));
+    assert!(!on_path_in(Some(dir.path().as_os_str()), "sk-test-bin"));
 }
 
 // ── is_available ──────────────────────────────────────────────────────────
 
+/// Prepends `dir` to PATH. It only adds entries, so concurrent tests still find `sh`.
+fn prepend_path(dir: &std::path::Path) -> EnvVar {
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let new = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&old))).unwrap();
+    EnvVar::set("PATH", Some(&new))
+}
+
 #[test]
 #[serial_test::serial]
-fn tmux_is_available_needs_env_and_binary() {
-    let with_bin = dir_with_file("tmux", 0o755);
-    let without_bin = tempfile::tempdir().unwrap();
+fn tmux_is_available_needs_env() {
+    let bin = dir_with_file("tmux", 0o755);
+    let _path = prepend_path(bin.path());
 
-    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
     let _env = EnvVar::set("TMUX", Some("1".as_ref()));
     assert!(tmux::is_available());
     let _env = EnvVar::set("TMUX", None);
-    assert!(!tmux::is_available());
-    let _env = EnvVar::set("TMUX", Some("1".as_ref()));
-    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
     assert!(!tmux::is_available());
 }
 
 #[test]
 #[serial_test::serial]
-fn zellij_is_available_needs_env_and_binary() {
-    let with_bin = dir_with_file("zellij", 0o755);
-    let without_bin = tempfile::tempdir().unwrap();
+fn zellij_is_available_needs_env() {
+    let bin = dir_with_file("zellij", 0o755);
+    let _path = prepend_path(bin.path());
 
-    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
     let _env = EnvVar::set("ZELLIJ", Some("0".as_ref()));
     assert!(zellij::is_available());
     let _env = EnvVar::set("ZELLIJ", None);
-    assert!(!zellij::is_available());
-    let _env = EnvVar::set("ZELLIJ", Some("0".as_ref()));
-    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
     assert!(!zellij::is_available());
 }
 
@@ -218,15 +210,14 @@ fn zellij_is_available_needs_env_and_binary() {
 #[test]
 #[serial_test::serial]
 fn check_env_true_only_with_available_multiplexer() {
-    let with_bin = dir_with_file("zellij", 0o755);
-    let without_bin = tempfile::tempdir().unwrap();
+    let bin = dir_with_file("zellij", 0o755);
+    let _path = prepend_path(bin.path());
     let _popup = EnvVar::set("_SKIM_POPUP", None);
     let _tmux = EnvVar::set("TMUX", None);
-    let _zellij = EnvVar::set("ZELLIJ", Some("0".as_ref()));
 
-    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
+    let _zellij = EnvVar::set("ZELLIJ", Some("0".as_ref()));
     assert!(check_env());
-    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
+    let _zellij = EnvVar::set("ZELLIJ", None);
     assert!(!check_env());
 }
 
