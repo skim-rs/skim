@@ -106,7 +106,7 @@ demo cols="120" rows="32":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    out="$(mktemp --suffix .cast)"
+    out="$(mktemp -d)/demo.cast"
     session=skim-demo
     tmux kill-session -t "$session" 2>/dev/null || true
     tmux new-session -d -s "$session" -x {{ cols }} -y {{ rows }} \
@@ -166,5 +166,6 @@ demo cols="120" rows="32":
     read -rp "Press Enter to upload it and update the README, Ctrl-C to abort "
     url="$(asciinema upload "$out" | tee /dev/stderr | grep -Eo 'https://asciinema.org/a/[A-Za-z0-9]+' | head -n1)"
     [[ -n "$url" ]] || { echo "No asciinema URL in the upload output" >&2; exit 1; }
-    sed -i "s#https://asciinema.org/a/[A-Za-z0-9]\+#$url#g" README.md
+    # -i.bak and -E: portable between GNU and BSD (macOS) sed.
+    sed -E -i.bak "s#https://asciinema.org/a/[A-Za-z0-9]+#$url#g" README.md && rm README.md.bak
     git diff --stat README.md
