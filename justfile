@@ -97,3 +97,74 @@ clippy *args="":
 
 fmt *args="":
     cargo +nightly fmt {{ args }}
+
+# SKIM_DEFAULT_OPTIONS is used by the recorded shell but never typed on screen.
+# Watch it live from another terminal: tmux attach -r -t skim-demo
+# Needs: tmux, asciinema, sk, rg, bat on $PATH.
+# Record the README demo, upload it to asciinema.org and update the README link.
+demo cols="120" rows="32":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out="$(mktemp --suffix .cast)"
+    session=skim-demo
+    tmux kill-session -t "$session" 2>/dev/null || true
+    tmux new-session -d -s "$session" -x {{ cols }} -y {{ rows }} \
+      -e "SKIM_DEFAULT_OPTIONS=${SKIM_DEFAULT_OPTIONS:-}" \
+      asciinema rec --overwrite -c "env PS1='\$ ' bash --norc --noprofile" "$out"
+    sleep 1.5 # let asciinema start
+
+    # Type text at a human pace (~60 wpm, with jitter).
+    type() {
+      local s=$1 i
+      for ((i = 0; i < ${#s}; i++)); do
+        tmux send-keys -t "$session" -l "${s:i:1}"
+        sleep "0.0$((RANDOM % 6 + 5))"
+      done
+    }
+    # Key that moves to the next match: Up in the default bottom-up layout.
+    # shortcut: only detects --layout reverse / --reverse in SKIM_DEFAULT_OPTIONS, set NEXT=Down by hand otherwise.
+    NEXT=Up
+    [[ ${SKIM_DEFAULT_OPTIONS:-} == *reverse* ]] && NEXT=Down
+    key() { tmux send-keys -t "$session" "$@"; }
+    run() { type "$1"; sleep 0.4; key Enter; }
+
+    run "# skim: fuzzy-find files, with a live preview"
+    sleep 1
+    run "rg --files | sk --preview 'bat {} --color always'"
+    sleep 2
+    type "matcher"
+    sleep 2
+    for _ in 1 2 3; do key $NEXT; sleep 1.2; done
+    key Enter
+    sleep 2
+
+    run "# Search every line, preview at the match. --split-match: 'path: content'"
+    sleep 1
+    run "rg -n . | sk --delimiter : --split-match --preview 'bat --color=always --highlight-line {2} {1}' --preview-window +{2}-/2"
+    sleep 2
+    type "match: impl fuzzymatcher"
+    sleep 2
+    for _ in 1 2 3; do key $NEXT; sleep 1.2; done
+    key Enter
+    sleep 2
+
+    run "# Interactive mode: each query re-runs the command"
+    sleep 1
+    run "sk --ansi -i -c 'rg {q} --color=always'"
+    sleep 2
+    type "fn match"
+    sleep 2
+    for _ in 1 2; do key $NEXT; sleep 1.2; done
+    key Enter
+    sleep 3
+
+    run "exit"
+    while tmux has-session -t "$session" 2>/dev/null; do sleep 0.5; done
+
+    echo "Recorded to $out (check it with: asciinema play $out)"
+    read -rp "Press Enter to upload it and update the README, Ctrl-C to abort "
+    url="$(asciinema upload "$out" | tee /dev/stderr | grep -Eo 'https://asciinema.org/a/[A-Za-z0-9]+' | head -n1)"
+    [[ -n "$url" ]] || { echo "No asciinema URL in the upload output" >&2; exit 1; }
+    sed -i "s#https://asciinema.org/a/[A-Za-z0-9]\+#$url#g" README.md
+    git diff --stat README.md
