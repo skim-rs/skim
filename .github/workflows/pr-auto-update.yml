@@ -10,4 +10,4 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: allonsy-studio/actions-pr-auto-update@5fbf9661cbf5c1f092ec33e5a1cfbe70dc5bd81c
+      - uses: allonsy-studio/actions-pr-auto-update@851a850f9f69c192c467c94a9690dc222b0e2b88
