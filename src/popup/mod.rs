@@ -9,6 +9,7 @@ mod zellij;
 use std::borrow::Cow;
 use std::fmt::Write as FmtWrite;
 use std::io::{BufRead as _, BufReader, BufWriter, IsTerminal as _, Write as _};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,12 +96,16 @@ pub fn check_env() -> bool {
 #[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
-    // Create temp dir for downstream output
-    let temp_dir = tempfile::tempdir().ok()?;
+    // Private dir for downstream output. `create` fails if the path exists, so it cannot be hijacked.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("sk-popup-{}-{nanos}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&temp_dir).ok()?;
 
-    debug!("Created temp dir {temp_dir:?}");
-    let tmp_stdout = temp_dir.path().join("stdout");
-    let tmp_stdin = temp_dir.path().join("stdin");
+    debug!("Created temp dir {}", temp_dir.display());
+    let tmp_stdout = temp_dir.join("stdout");
+    let tmp_stdin = temp_dir.join("stdin");
 
     let has_piped_input = !std::io::stdin().is_terminal();
     let mut stdin_reader = BufReader::new(std::io::stdin());
@@ -302,12 +307,12 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
 }
 
 fn push_quoted_arg(args_str: &mut String, arg: &str) {
-    use shell_quote::{Quote as _, Sh};
-    let _ = write!(
-        args_str,
-        " {}",
-        String::from_utf8(Sh::quote(arg)).expect("Failed to parse quoted arg as utf8, this should not happen")
-    );
+    let _ = write!(args_str, " {}", crate::util::quote_shell_arg(arg));
+}
+
+// shortcut: does not check the executable bit, use `which` if a non-executable file shadows the binary.
+fn on_path(bin: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(bin).is_file()))
 }
 
 fn sanitize_value(value: String) -> String {

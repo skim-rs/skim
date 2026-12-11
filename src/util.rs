@@ -105,7 +105,7 @@ fn quote_cmd_arg(s: &str) -> String {
     escaped
 }
 
-fn quote_shell_arg(s: &str) -> String {
+pub(crate) fn quote_shell_arg(s: &str) -> String {
     #[cfg(windows)]
     {
         quote_cmd_arg(s)

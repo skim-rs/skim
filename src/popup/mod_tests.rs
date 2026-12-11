@@ -55,14 +55,14 @@ fn sanitize_value_semicolon_in_middle_unchanged() {
 }
 
 // ── push_quoted_arg ───────────────────────────────────────────────────────
-// `push_quoted_arg` always quotes with `shell_quote::Sh`; it does not read the
+// `push_quoted_arg` always single-quotes (`util::quote_shell_arg`); it does not read the
 // SHELL env var, so these tests need no env setup or serialisation.
 
 #[test]
 fn push_quoted_arg_simple_word() {
     let mut s = String::new();
     push_quoted_arg(&mut s, "hello");
-    assert_eq!(s, " hello");
+    assert_eq!(s, " 'hello'");
 }
 
 #[test]
