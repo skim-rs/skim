@@ -44,7 +44,7 @@ use rand::distr::Alphanumeric;
 use tempfile::{NamedTempFile, TempDir, tempdir};
 use which::which;
 
-use crate::common::{SK, SKIM_ENV_REMOVES, SKIM_SHELL_ENV_CLEAR};
+use crate::common::{SKIM_ENV_REMOVES, SKIM_SHELL_ENV_CLEAR, sk_sh};
 
 /// Build the minimal Zellij config used for every test session.
 ///
@@ -116,7 +116,7 @@ const PROMPT: &str = "skim$ ";
 /// On Unix these paths have no backslashes, so the conversion is a no-op. The
 /// stored `outfile` the caller reads back is left untouched (native separators).
 pub fn sk(outfile: &str, opts: &[&str]) -> String {
-    let sk_bin = SK.replace('\\', "/");
+    let sk_bin = sk_sh();
     let out = outfile.replace('\\', "/");
     format!(
         // The status file is written before the rename, so it exists once the outfile does.
