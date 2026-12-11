@@ -259,7 +259,7 @@ impl Drop for RawMode {
 pub(crate) fn detect_image_picker() -> eyre::Result<ratatui_image::picker::Picker> {
     use std::env;
     use std::os::fd::AsRawFd as _;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use eyre::eyre;
     use nix::sys::time::{suseconds_t, time_t};
@@ -280,7 +280,7 @@ pub(crate) fn detect_image_picker() -> eyre::Result<ratatui_image::picker::Picke
         options.blacklist_protocols = vec![ProtocolType::Kitty, ProtocolType::Sixel];
     }
 
-    let timeout = options.timeout;
+    let timeout = Duration::from_millis(options.timeout_ms.try_into().unwrap());
     let is_tmux = env::var("TMUX").is_ok_and(|value| !value.is_empty());
     tty.write_all(Parser::query(is_tmux, options).as_bytes())?;
     tty.flush()?;

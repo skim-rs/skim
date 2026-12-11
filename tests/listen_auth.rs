@@ -5,9 +5,6 @@
 mod common;
 
 use common::zellij::ZellijController;
-use interprocess::bound_util::RefWrite as _;
-use interprocess::local_socket::traits::Stream as _;
-use interprocess::local_socket::{GenericNamespaced, Stream, ToNsName as _};
 use rand::RngExt as _;
 use skim::prelude::Action;
 use std::io::{self, Write as _};
@@ -30,9 +27,9 @@ fn listener_rejects_other_user() -> io::Result<()> {
 
     assert_other_user_rejected(&name)?;
 
-    let stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
+    let mut stream = skim::ipc::connect(&name)?;
     let action = Action::SetHeader(Some("auth-allowed".to_owned()));
-    writeln!(stream.as_write(), "{}", ron::to_string(&action).unwrap())?;
+    writeln!(stream, "{}", ron::to_string(&action).unwrap())?;
     zellij.until(|lines| {
         lines
             .iter()
@@ -94,7 +91,6 @@ fn assert_other_user_rejected(name: &str) -> io::Result<()> {
     assert_ne!(account, std::env::var("USERNAME").unwrap());
     let account: Vec<_> = account.encode_utf16().chain([0]).collect();
     let password: Vec<_> = password.encode_utf16().chain([0]).collect();
-    let name = name.to_ns_name::<GenericNamespaced>()?;
     let mut token = null_mut();
     // The strings are NUL-terminated, and a successful logon returns an owned handle.
     unsafe {
@@ -114,12 +110,12 @@ fn assert_other_user_rejected(name: &str) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         // Open the pipe on this thread, then revert before checking the result.
-        let connection = Stream::connect(name);
+        let connection = skim::ipc::connect(name);
         if RevertToSelf() == 0 {
             return Err(io::Error::last_os_error());
         }
         assert_eq!(
-            connection.unwrap_err().raw_os_error(),
+            connection.err().and_then(|err| err.raw_os_error()),
             Some(ERROR_ACCESS_DENIED.cast_signed())
         );
     }
