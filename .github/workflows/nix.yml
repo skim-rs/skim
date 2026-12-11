@@ -47,7 +47,8 @@ jobs:
       - name: Build default package
         run: nix build .#default --print-build-logs
       - name: Push and pin
-        if: github.event_name != 'pull_request'
+        # `push` fires only for master and release tags; manual runs must not move the shared pins.
+        if: github.event_name == 'push'
         env:
           # Release tags pin `skim-<system>`, master pins `skim-latest-<system>`.
           PIN: ${{ startsWith(github.ref, 'refs/tags/') && 'skim' || 'skim-latest' }}-${{ matrix.system }}

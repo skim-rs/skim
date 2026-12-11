@@ -191,10 +191,11 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
     // Same shape as the shipped `__skimcmd` in shell/key-bindings.{bash,zsh},
     // pointing at the test binary instead of whatever `sk` is on `$PATH`. The
     // name is a quoted literal at the call site, exactly like the widgets do it.
+    // `$(__skimcmd)` word-splits without parsing quotes, so emit a function name, not the quoted path.
     let widget = format!(
-        "__skimcmd() {{
+        "__sk_bin() {{ {} \"$@\"; }}; __skimcmd() {{
         [ -n \"$TMUX_PANE\" ] && {{ [ \"${{SKIM_TMUX:-0}}\" != 0 ] || [ -n \"$SKIM_TMUX_OPTS\" ]; }} &&
-            echo \"{} --tmux=${{SKIM_TMUX_OPTS:-center,${{SKIM_TMUX_HEIGHT:-40%}}}}\" || echo sk
+            echo \"__sk_bin --tmux=${{SKIM_TMUX_OPTS:-center,${{SKIM_TMUX_HEIGHT:-40%}}}}\" || echo sk
     }}",
         crate::common::sk_sh()
     );

@@ -24,9 +24,14 @@ pub fn echo_command(args: &str) -> String {
 pub static SK: &str = env!("CARGO_BIN_EXE_sk");
 
 /// `SK` quoted for a bash command line: the path is absolute and can contain spaces.
-/// Forward slashes because bash treats `\` as an escape (Windows paths).
+/// Forward slashes on Windows only: bash treats `\` as an escape there, on Unix it is a valid name byte.
 pub fn sk_sh() -> String {
-    shlex::try_quote(&SK.replace('\\', "/")).unwrap().into_owned()
+    let sk = if cfg!(windows) {
+        SK.replace('\\', "/")
+    } else {
+        SK.to_owned()
+    };
+    shlex::try_quote(&sk).unwrap().into_owned()
 }
 
 /// Environment variables that sk tests must clear so `SKIM_DEFAULT_OPTIONS`

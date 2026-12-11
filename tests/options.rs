@@ -600,9 +600,11 @@ fn opt_select_1() -> std::io::Result<()> {
 #[cfg(windows)]
 #[test]
 fn opt_select_1_windows() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // raw_arg: `arg` would escape the quotes as `\"`, which cmd does not understand.
     let res = Command::new("cmd")
         .arg("/C")
-        .arg(format!(
+        .raw_arg(format!(
             r#"(echo 1 & echo 2 & echo 3) | "{}" --select-1 -q 3"#,
             crate::common::SK
         ))
@@ -633,9 +635,11 @@ fn opt_exit_0() -> std::io::Result<()> {
 #[cfg(windows)]
 #[test]
 fn opt_exit_0_windows() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // raw_arg: `arg` would escape the quotes as `\"`, which cmd does not understand.
     let res = Command::new("cmd")
         .arg("/C")
-        .arg(format!(
+        .raw_arg(format!(
             r#"(echo 1 & echo 2 & echo 3) | "{}" --exit-0 -q 4"#,
             crate::common::SK
         ))
