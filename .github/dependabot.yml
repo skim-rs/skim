@@ -12,6 +12,9 @@ updates:
         dependency-type: production
       cargo-dev:
         dependency-type: development
+    ignore:
+      # must match the windows-sys version that interprocess uses (types cross the API)
+      - dependency-name: windows-sys
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
