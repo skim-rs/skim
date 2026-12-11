@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.0] - 2026-12-11
+
+### 🚀 Features
+
+- Export information as env vars to children commands (preview and interactive) (#1200)
+- [**breaking**] Rainbow matches (#1227)
+- Add nix packages (#1235)
+
+### 🐛 Bug Fixes
+
+- Multiline+wrapping breaks highlight-line and tabstop
+- [**breaking**] Restore no-op flags margin, no-clear and no-clear-start (#1220)
+- Ensure that the user connecting to the listening socket is the sa… (#1224)
+
+### ⚡ Performance
+
+- [**breaking**] Highlight only visible items and swap whole item list atomically (#1226)
+
+### ⚙️ Miscellaneous Tasks
+
+- [**breaking**] Cleanup and lint everything. Removes sk-tmux (#1223)
+- [**breaking**] Make frizbee and image optional (#1232)
+- *(ci)* Make public API check run only on PRs and run it against the target branch (#1234)
+- Update demo (#1236)
+
 ## [Unreleased]
 
 ### Breaking Changes
