@@ -1,6 +1,5 @@
 #![allow(missing_docs, clippy::pedantic)]
 
-use crate::common::SK;
 use std::process::Command;
 
 #[allow(dead_code)]
@@ -590,7 +589,7 @@ fn opt_select_1() -> std::io::Result<()> {
     let res = Command::new("/bin/sh")
         .arg("-c")
         .env_clear()
-        .arg(format!("printf '1\n2\n3' | {SK} --select-1 -q 3"))
+        .arg(format!("printf '1\n2\n3' | {} --select-1 -q 3", crate::common::sk_sh()))
         .stdin(std::process::Stdio::null())
         .output()?;
     assert_eq!(res.status.code(), Some(0));
@@ -601,9 +600,14 @@ fn opt_select_1() -> std::io::Result<()> {
 #[cfg(windows)]
 #[test]
 fn opt_select_1_windows() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // raw_arg: `arg` would escape the quotes as `\"`, which cmd does not understand.
     let res = Command::new("cmd")
         .arg("/C")
-        .arg(format!(r"(echo 1 & echo 2 & echo 3) | {SK} --select-1 -q 3"))
+        .raw_arg(format!(
+            r#"(echo 1 & echo 2 & echo 3) | "{}" --select-1 -q 3"#,
+            crate::common::SK
+        ))
         .env("SKIM_DEFAULT_OPTIONS", "")
         .env("SKIM_DEFAULT_COMMAND", "")
         .env("SKIM_OPTIONS_FILE", "")
@@ -620,7 +624,7 @@ fn opt_exit_0() -> std::io::Result<()> {
     let res = Command::new("/bin/sh")
         .arg("-c")
         .env_clear()
-        .arg(format!("printf '1\n2\n3' | {SK} --exit-0 -q 4"))
+        .arg(format!("printf '1\n2\n3' | {} --exit-0 -q 4", crate::common::sk_sh()))
         .stdin(std::process::Stdio::null())
         .output()?;
     assert_eq!(res.status.code(), Some(1));
@@ -631,9 +635,14 @@ fn opt_exit_0() -> std::io::Result<()> {
 #[cfg(windows)]
 #[test]
 fn opt_exit_0_windows() -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // raw_arg: `arg` would escape the quotes as `\"`, which cmd does not understand.
     let res = Command::new("cmd")
         .arg("/C")
-        .arg(format!(r"(echo 1 & echo 2 & echo 3) | {SK} --exit-0 -q 4"))
+        .raw_arg(format!(
+            r#"(echo 1 & echo 2 & echo 3) | "{}" --exit-0 -q 4"#,
+            crate::common::SK
+        ))
         .env("SKIM_DEFAULT_OPTIONS", "")
         .env("SKIM_DEFAULT_COMMAND", "")
         .env("SKIM_OPTIONS_FILE", "")

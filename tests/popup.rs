@@ -59,7 +59,7 @@ fn tmux_via_skim_default_options() -> Result<()> {
     let tmux = ZellijController::new()?;
     let outfile = setup_tmux_mock(&tmux)?;
     // Run sk with SKIM_DEFAULT_OPTIONS=--tmux set inline so the popup path is exercised.
-    let cmd = format!("SKIM_DEFAULT_OPTIONS='--tmux' {}", crate::common::SK);
+    let cmd = format!("SKIM_DEFAULT_OPTIONS='--tmux' {}", crate::common::sk_sh());
     tmux.send_keys(&[Str(&cmd), Enter])?;
     tmux.until(|_| Path::new(&outfile).exists())?;
     let cmd = get_tmux_cmd(&outfile)?;
@@ -191,12 +191,13 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
     // Same shape as the shipped `__skimcmd` in shell/key-bindings.{bash,zsh},
     // pointing at the test binary instead of whatever `sk` is on `$PATH`. The
     // name is a quoted literal at the call site, exactly like the widgets do it.
+    // `$(__skimcmd)` word-splits without parsing quotes, so emit a function name, not the quoted path.
     let widget = format!(
-        "__skimcmd() {{
+        "__sk_bin() {{ {} \"$@\"; }}; __skimcmd() {{
         [ -n \"$TMUX_PANE\" ] && {{ [ \"${{SKIM_TMUX:-0}}\" != 0 ] || [ -n \"$SKIM_TMUX_OPTS\" ]; }} &&
-            echo \"{} --tmux=${{SKIM_TMUX_OPTS:-center,${{SKIM_TMUX_HEIGHT:-40%}}}}\" || echo sk
+            echo \"__sk_bin --tmux=${{SKIM_TMUX_OPTS:-center,${{SKIM_TMUX_HEIGHT:-40%}}}}\" || echo sk
     }}",
-        crate::common::SK
+        crate::common::sk_sh()
     );
     // `$TMUX_PANE`/`$SKIM_TMUX` are what make the widget switch to a popup; the
     // harness runs skim inside Zellij, so provide them explicitly.

@@ -47,7 +47,7 @@ fn assert_no_clear_preserves_rows(
     let command = format!(
         "printf 'retained-%s\\n' a b c | {}{} --no-clear --height={height} {margin} --layout={layout} --info=hidden --header=retained-''header --prompt='retained-''prompt>'",
         common::SKIM_SHELL_ENV_CLEAR,
-        common::SK.replace('\\', "/")
+        common::sk_sh()
     );
     // The echoed command must not contain any rendered label.
     assert!(expected.iter().all(|label| !command.contains(label)));
