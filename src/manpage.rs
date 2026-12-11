@@ -506,7 +506,8 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "image", feature = "listen", feature = "frizbee"))]
+    // The shipped manpage is generated from the default feature set (`just generate-files`).
+    #[cfg(all(feature = "listen", not(feature = "image"), not(feature = "frizbee")))]
     #[test]
     fn shipped_manpage_matches_generator() {
         assert_eq!(manpage_str(), include_str!("../man/man1/sk.1").replace("\r\n", "\n"));

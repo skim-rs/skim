@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::process::{Command, ExitStatus, Stdio};
 
 pub fn is_available() -> bool {
-    std::env::var("ZELLIJ").is_ok() && which::which("zellij").is_ok()
+    std::env::var("ZELLIJ").is_ok() && super::on_path("zellij")
 }
 
 pub(super) struct ZellijPopup {
@@ -41,10 +41,7 @@ fn align_end_coord(size: Size, var: &str) -> Size {
 
 impl ZellijPopup {
     fn build(options: &SkimOptions) -> Self {
-        // `is_available` already guarantees zellij is on PATH before we reach
-        // here in production; fall back to the bare name so arg-building (and
-        // tests) work even when the binary cannot be resolved.
-        let mut cmd = Command::new(which::which("zellij").unwrap_or_else(|_| "zellij".into()));
+        let mut cmd = Command::new("zellij");
         cmd.arg("run")
             .arg("--floating")
             .arg("--block-until-exit")
@@ -114,11 +111,7 @@ impl SkimPopup for ZellijPopup {
     }
 
     fn add_env(&mut self, key: &str, value: &str) {
-        let _ = write!(
-            self.env,
-            " {key}={}",
-            String::from_utf8_lossy(&shell_quote::Sh::quote_vec(value))
-        );
+        let _ = write!(self.env, " {key}={}", crate::util::quote_shell_arg(value));
     }
 
     fn run_and_wait(&mut self, command: &str) -> std::io::Result<ExitStatus> {

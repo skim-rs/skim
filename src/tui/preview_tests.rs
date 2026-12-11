@@ -90,12 +90,11 @@ fn bounded_reader_discards_output_after_limit() {
 
 #[cfg(unix)]
 fn preview_contains(preview: &Preview, expected: &str) -> bool {
-    preview.content.read().is_ok_and(|content| match &*content {
-        PreviewContent::Text(text) => text
+    preview.content.read().is_ok_and(|content| {
+        matches!(&*content, PreviewContent::Text(text) if text
             .lines
             .iter()
-            .any(|line| line.spans.iter().any(|span| span.content.as_ref().contains(expected))),
-        _ => false,
+            .any(|line| line.spans.iter().any(|span| span.content.as_ref().contains(expected))))
     })
 }
 

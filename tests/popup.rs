@@ -174,7 +174,7 @@ fn tmux_quote() -> Result<()> {
     println!("tmux cmd: {cmd}");
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--bind ctrl-a:reload'(ls /foo*)'"));
+    assert!(cmd.contains("'--bind' 'ctrl-a:reload(ls /foo*)'"));
     assert!(cmd.contains("SKIM_ESCAPED_VAR=;\\;"));
 
     Ok(())

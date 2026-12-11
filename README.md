@@ -160,7 +160,7 @@ Any of the following applies:
     $ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/skim-rs/skim/releases/latest/download/skim-installer.sh | sh
     ```
 - Using Binary: Simply [download the sk executable](https://github.com/skim-rs/skim/releases) directly.
-- Install from [crates.io](https://crates.io/): `cargo install skim`
+- Install from [crates.io](https://crates.io/): `cargo install skim --features image` (drop `--features image` to skip image previews)
 - Build Manually:
     ```sh
     $ git clone --depth 1 git@github.com:skim-rs/skim.git ~/.skim
@@ -544,7 +544,7 @@ focused and selected items as they were when the reload was triggered.
 
 Skim offers multiple algorithms, check the help or manpage for an exhaustive list. Among them are:
 - `skim_v2`, the default algorithm, loosely based on `fzf`'s algorithm
-- `frizbee`, uses [frizbee](https://crates.io/frizbee), the typo-resistant algorithm from the [blink.cmp](https://github.com/saghen/blink.cmp) neovim plugin
+- `frizbee`, uses [frizbee](https://crates.io/frizbee), the typo-resistant algorithm from the [blink.cmp](https://github.com/saghen/blink.cmp) neovim plugin. Not in the default build because it doubles the binary size: build with `--features frizbee` to enable it
 - `fzy`, based on [fzy](https://github.com/jhawthorn/fzy/)'s algorithm expanded for basic typo-resistance
 - `arinae`, skim's newest algorithm, designed in-house with typo-resistance in mind, expanding on all the above to make typo-resistant matching feel more natural while keeping the per-item performance up to the best standards
 

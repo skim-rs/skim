@@ -111,10 +111,10 @@
             };
         in
         {
-          default = mkShell base;
+          minimal = mkShell base;
           tests = mkShell base tests;
           utils = mkShell base utils;
-          dev = mkShell base tests utils;
+          default = mkShell base tests utils;
 
           gungraun = mkShell base gungraun;
           vagrant = mkShell base vagrant;

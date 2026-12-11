@@ -11,152 +11,6 @@ edition = "2024"
 rust-version = "1.91"
 default-run = "sk"
 
-[lib]
-name = "skim"
-path = "src/lib.rs"
-
-[[bin]]
-name = "sk"
-path = "src/bin/main.rs"
-required-features = ["cli"]
-
-[features]
-# Default is destined to the CLI, not to library usage.
-default = ["cli", "frizbee", "image", "listen"]
-# Everything needed to use skim as a cli (argument parsing, shell integrations...). This should not be needed for most libraries.
-cli = ["dep:clap", "dep:clap_complete", "dep:clap_complete_nushell", "dep:shlex", "dep:env_logger", "dep:clap_mangen", "dep:roff"]
-# Include frizbee as a matching algorithm
-frizbee = ["dep:frizbee"]
-# Enable image previews (renders the preview argument as an image)
-image = ["dep:image", "dep:ratatui-image"]
-# Enable the IPC socket (--listen / --remote), driving skim from other processes
-listen = ["dep:interprocess", "dep:ron", "dep:serde", "nix/user", "dep:windows-sys"]
-# Enable gungraun (Valgrind-based) benchmarks
-gungraun = ["frizbee"]
-
-[profile.release]
-lto = true
-codegen-units = 1
-opt-level = 2
-strip = true
-
-# Kept for compatibility
-[profile.dist]
-inherits = "release"
-
-[profile.release-debug]
-inherits = "release"
-debug = true
-strip = false
-
-[profile.dev]
-debug = "line-tables-only"
-split-debuginfo = "unpacked"
-
-[profile.dev.package."*"]
-debug = false
-
-[lints.rust]
-missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage, coverage_nightly)'] }
-[lints.clippy]
-pedantic = { level = "warn", priority = -1 }
-incompatible_msrv = "warn"
-collapsible_match = "allow"
-default_trait_access = "allow"
-
-[dependencies]
-avt = "0.21"
-ansi-to-tui = "8.0.1"
-clap = { version = "4.6.1" , optional = true, features = ["cargo", "derive", "unstable-markdown"] }
-clap_complete = { version = "4.6.5", optional = true }
-clap_complete_nushell = { version = "4.6.0", optional = true }
-clap_mangen = { version = "0.3.0", optional = true }
-eyre = "0.6.12"
-# Crossterm's version is selected by ratatui
-crossterm = { version = ">=0.0.0", features = ["event-stream", "use-dev-tty", "libc"] }
-derive_builder = "0.20.2"
-derive_more = { version = "2.1.1", features = ["debug", "eq"] }
-env_logger = { version = "0.11.10", optional = true, features = ["humantime"] }
-frizbee = { version = "=0.13.0", optional = true }
-futures = "0.3.32"
-image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-indexmap = "2.13.1"
-interprocess = { version = "2.4.2", features = ["tokio"], optional = true }
-kanal = "0.1.1"
-log = "0.4.31"
-memchr = "2.8.1"
-mimalloc = { version = "0.1.48", features = ["v3"] }
-portable-pty = "0.9.0"
-ratatui = "0.30.2"
-ratatui-image = { version = "11.0.4", features = ["crossterm"], default-features = false, optional = true }
-regex = "1.12.3"
-roff = { version = "1.1.1", optional = true }
-ron = { version = "0.12.1", optional = true }
-serde = { version = "1.0.228", features = ["derive"], optional = true }
-shlex = { version = "2.0.1", optional = true }
-thiserror = "2.0.18"
-thread_local = "1.1.9"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "sync", "time", "tokio-macros"] }
-tokio-util = "0.7.18"
-unicode-display-width = "0.3.0"
-unicode-normalization = "0.1.25"
-
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.32.0", features = ["fs", "poll", "signal"] }
-shell-quote = "0.8.0"
-tempfile = "3.27.0"
-which = "8.0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"], optional = true }
-
-[target.'cfg(windows)'.dev-dependencies]
-shell-quote = "0.8.0"
-tempfile = "3.27.0"
-which = "8.0.2"
-
-[dev-dependencies]
-assert_enum_variants = "0.1.2"
-criterion = { version = "0.8.2", features = ["async_tokio"] }
-gnuplot = "0.0.46"
-gungraun = "0.20.0"
-insta = "1.47"
-rand = "0.10.0"
-serde_json = { version = "=1.0.154" }
-serial_test = "=3.5.0"
-shlex = "2.0.1"
-
-[[bench]]
-name = "read_and_match"
-harness = false
-
-[[bench]]
-name = "filter"
-harness = false
-
-[[bench]]
-name = "merge"
-harness = false
-
-[[bench]]
-name = "partial"
-harness = false
-
-[[bench]]
-name = "matcher_micro"
-harness = false
-
-[[bench]]
-name = "gungraun"
-harness = false
-required-features = ["gungraun"]
-
-[[bench]]
-name = "cli"
-harness = false
-bench = false
-
 [package.metadata.wix]
 upgrade-guid = "6DDAED06-EBE2-41C4-94F5-CB03F2A4B92E"
 path-guid = "05D1A327-19E0-4C82-B5EC-6B28E40C691B"
@@ -172,23 +26,169 @@ section = "utils"
 priority = "optional"
 extended-description = "skim is a general purpose fuzzy finder written in Rust, usable as a command line tool and as a library."
 assets = [
-    ["target/release/sk", "usr/bin/", "755"],
-    ["man/man1/sk.1", "usr/share/man/man1/", "644"],
-    ["shell/completion.bash", "usr/share/bash-completion/completions/sk", "644"],
-    ["shell/completion.zsh", "usr/share/zsh/vendor-completions/_sk", "644"],
-    ["shell/completion.fish", "usr/share/fish/vendor_completions.d/sk.fish", "644"],
-    ["README.md", "usr/share/doc/skim/README.md", "644"],
+  ["target/release/sk", "usr/bin/", "755"],
+  ["man/man1/sk.1", "usr/share/man/man1/", "644"],
+  ["shell/completion.bash", "usr/share/bash-completion/completions/sk", "644"],
+  ["shell/completion.zsh", "usr/share/zsh/vendor-completions/_sk", "644"],
+  ["shell/completion.fish", "usr/share/fish/vendor_completions.d/sk.fish", "644"],
+  ["README.md", "usr/share/doc/skim/README.md", "644"],
 ]
 
 # RPM package (.rpm) built via `cargo generate-rpm`.
 # Ships the `sk` executable, the man pages and the shell completions.
 [package.metadata.generate-rpm]
 assets = [
-    { source = "target/release/sk", dest = "/usr/bin/sk", mode = "755" },
-    { source = "man/man1/sk.1", dest = "/usr/share/man/man1/sk.1", mode = "644", doc = true },
-    { source = "shell/completion.bash", dest = "/usr/share/bash-completion/completions/sk", mode = "644" },
-    { source = "shell/completion.zsh", dest = "/usr/share/zsh/site-functions/_sk", mode = "644" },
-    { source = "shell/completion.fish", dest = "/usr/share/fish/vendor_completions.d/sk.fish", mode = "644" },
-    { source = "README.md", dest = "/usr/share/doc/skim/README.md", mode = "644", doc = true },
-    { source = "LICENSE", dest = "/usr/share/doc/skim/LICENSE", mode = "644", doc = true },
+  { source = "target/release/sk", dest = "/usr/bin/sk", mode = "755" },
+  { source = "man/man1/sk.1", dest = "/usr/share/man/man1/sk.1", mode = "644", doc = true },
+  { source = "shell/completion.bash", dest = "/usr/share/bash-completion/completions/sk", mode = "644" },
+  { source = "shell/completion.zsh", dest = "/usr/share/zsh/site-functions/_sk", mode = "644" },
+  { source = "shell/completion.fish", dest = "/usr/share/fish/vendor_completions.d/sk.fish", mode = "644" },
+  { source = "README.md", dest = "/usr/share/doc/skim/README.md", mode = "644", doc = true },
+  { source = "LICENSE", dest = "/usr/share/doc/skim/LICENSE", mode = "644", doc = true },
 ]
+
+[features]
+# Default is destined to the CLI, not to library usage.
+default = ["cli", "listen"]
+# Everything needed to use skim as a cli (argument parsing, shell integrations...). This should not be needed for most libraries.
+cli = ["dep:clap", "dep:clap_complete", "dep:clap_complete_nushell", "dep:clap_mangen", "dep:env_logger", "dep:roff", "dep:shlex"]
+# Include frizbee as a matching algorithm
+frizbee = ["dep:frizbee"]
+# Enable gungraun (Valgrind-based) benchmarks
+gungraun = ["frizbee"]
+# Enable image previews (renders the preview argument as an image)
+image = ["dep:image", "dep:ratatui-image"]
+# Enable the IPC socket (--listen / --remote), driving skim from other processes
+listen = ["dep:interprocess", "dep:ron", "dep:serde", "dep:windows-sys", "nix/user"]
+
+[lib]
+name = "skim"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sk"
+path = "src/bin/main.rs"
+required-features = ["cli"]
+
+[[example]]
+name = "image"
+required-features = ["image"]
+
+[[bench]]
+harness = false
+name = "read_and_match"
+
+[[bench]]
+harness = false
+name = "filter"
+
+[[bench]]
+harness = false
+name = "merge"
+
+[[bench]]
+harness = false
+name = "partial"
+
+[[bench]]
+harness = false
+name = "matcher_micro"
+
+[[bench]]
+harness = false
+name = "gungraun"
+required-features = ["gungraun"]
+
+[[bench]]
+bench = false
+harness = false
+name = "cli"
+
+[dependencies]
+ansi-to-tui = "8.0.1"
+avt = "0.21"
+clap = { version = "4.6.1", features = ["cargo", "derive", "unstable-markdown"], optional = true }
+clap_complete = { version = "4.6.5", optional = true }
+clap_complete_nushell = { version = "4.6.0", optional = true }
+clap_mangen = { version = "0.3.0", optional = true }
+# Crossterm's version is selected by ratatui
+crossterm = { version = ">=0.0.0", features = ["event-stream", "libc", "use-dev-tty"] }
+derive_builder = "0.20.2"
+derive_more = { version = "2.1.1", features = ["debug", "eq"] }
+env_logger = { version = "0.11.10", features = ["humantime"], optional = true }
+eyre = "0.6.12"
+frizbee = { version = "=0.13.0", optional = true }
+futures-core = "0.3.32"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"], optional = true }
+indexmap = "2.13.1"
+interprocess = { version = "2.4.2", features = ["tokio"], optional = true }
+kanal = "0.1.1"
+log = "0.4.31"
+memchr = "2.8.1"
+mimalloc = { version = "0.1.48", features = ["v3"] }
+portable-pty = "0.9.0"
+ratatui = "0.30.2"
+ratatui-image = { version = "11.0.4", default-features = false, features = ["crossterm"], optional = true }
+regex = "1.12.3"
+roff = { version = "1.1.1", optional = true }
+ron = { version = "0.12.1", optional = true }
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+shlex = { version = "2.0.1", optional = true }
+thiserror = "2.0.18"
+thread_local = "1.1.9"
+tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "sync", "time", "tokio-macros"] }
+tokio-util = "0.7.18"
+unicode-display-width = "0.3.0"
+unicode-normalization = "0.1.25"
+
+[dev-dependencies]
+assert_enum_variants = "0.1.2"
+criterion = { version = "0.8.2", features = ["async_tokio"] }
+gnuplot = "0.0.46"
+gungraun = "0.20.0"
+insta = "1.47"
+rand = "0.10.0"
+serde_json = { version = "=1.0.154" }
+serial_test = "=3.5.0"
+shell-quote = "0.8.0"
+shlex = "2.0.1"
+tempfile = "3.27.0"
+which = "8.0.2"
+
+[target."cfg(unix)".dependencies]
+nix = { version = "0.32.0", features = ["fs", "poll", "signal"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"], optional = true }
+
+[lints.clippy]
+collapsible_match = "allow"
+default_trait_access = "allow"
+incompatible_msrv = "warn"
+pedantic = { level = "warn", priority = -1 }
+
+[lints.rust]
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage, coverage_nightly)"] }
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 2
+strip = true
+lto = true
+codegen-units = 1
+
+# Kept for compatibility
+[profile.dist]
+inherits = "release"
+
+[profile.release-debug]
+inherits = "release"
+debug = true
+strip = false

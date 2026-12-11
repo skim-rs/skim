@@ -10,7 +10,7 @@ use crossterm::event::{
 use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{self, cursor};
 use eyre::Result;
-use futures::{FutureExt as _, StreamExt as _};
+use futures_core::Stream as _;
 use ratatui::layout::Rect;
 use ratatui::prelude::{Backend, CrosstermBackend};
 use ratatui::{TerminalOptions, Viewport};
@@ -266,7 +266,7 @@ where
             let mut tick_interval = tokio::time::interval(tick_delay);
             loop {
                 let tick_delay = tick_interval.tick();
-                let crossterm_event = reader.next().fuse();
+                let crossterm_event = std::future::poll_fn(|cx| std::pin::Pin::new(&mut reader).poll_next(cx));
                 tokio::select! {
                     () = cancellation_token_clone.cancelled() => {
                         break;

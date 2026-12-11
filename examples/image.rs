@@ -1,7 +1,7 @@
 //! Demonstrates image previews using a literal image path.
 //!
 //! Run with:
-//! `cargo run --example image`
+//! `cargo run --example image --features image`
 
 use skim::options::ImageProtocol;
 use skim::prelude::*;

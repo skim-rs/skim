@@ -4,7 +4,7 @@ use super::{PopupWindowDir, SkimPopup};
 use std::process::{Command, ExitStatus, Stdio};
 
 pub fn is_available() -> bool {
-    cfg!(unix) && std::env::var("TMUX").is_ok() && which::which("tmux").is_ok()
+    cfg!(unix) && std::env::var("TMUX").is_ok() && super::on_path("tmux")
 }
 
 /// Escape a user-provided popup title so tmux treats it as literal text.
@@ -26,10 +26,7 @@ pub(super) struct TmuxPopup {
 impl TmuxPopup {
     fn build(options: &SkimOptions) -> Self {
         let arg = options.popup.as_ref().expect("this arg should be present to get here");
-        // `is_available` already guarantees tmux is on PATH before we reach here
-        // in production; fall back to the bare name so arg-building (and tests)
-        // work even when the binary cannot be resolved.
-        let mut cmd = Command::new(which::which("tmux").unwrap_or_else(|_| "tmux".into()));
+        let mut cmd = Command::new("tmux");
         cmd.arg("display-popup").arg("-E").args([
             "-d",
             &std::env::current_dir()
