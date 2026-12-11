@@ -275,6 +275,8 @@ jobs:
 
   public-api:
     name: Check for public API breaking changes
+    # Only on PRs (this workflow is called from release.yml there): skip on master for now.
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
     continue-on-error: true
@@ -291,12 +293,15 @@ jobs:
       # Compare two repository revisions so cargo-public-api locks to their committed
       # lockfiles. A registry comparison resolves the released crate again and can
       # fail when a new, broken transitive dependency is published.
-      - run: git fetch --force --tags
-        name: Fetch release tags
-      - run: |
-          latest_tag="$(git tag --list 'v*' --sort=-version:refname | head -n1)"
-          cargo public-api diff "${latest_tag}..HEAD" --deny removed --deny changed
+      # HEAD is the PR merge commit, so diffing against the base commit shows only the PR's changes.
+      - run: git fetch --depth=1 origin "$BASE_SHA"
+        name: Fetch PR target branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - run: cargo public-api diff "${BASE_SHA}..HEAD" --deny removed --deny changed
         name: Run cargo-public-api
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
 
   ci-success:
