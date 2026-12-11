@@ -105,7 +105,7 @@ harness = false
 name = "cli"
 
 [dependencies]
-ansi-to-tui = "8.0.1"
+ansi-to-tui = "9.0.0"
 avt = "0.21"
 clap = { version = "4.6.1", features = ["cargo", "derive", "unstable-markdown"], optional = true }
 clap_complete = { version = "4.6.5", optional = true }
@@ -128,7 +128,7 @@ memchr = "2.8.1"
 mimalloc = { version = "0.1.48", features = ["v3"] }
 portable-pty = "0.9.0"
 ratatui = "0.30.2"
-ratatui-image = { version = "11.0.4", default-features = false, features = ["crossterm"], optional = true }
+ratatui-image = { version = "12.0.0", default-features = false, features = ["crossterm"], optional = true }
 regex = "1.12.3"
 roff = { version = "1.1.1", optional = true }
 ron = { version = "0.12.1", optional = true }
@@ -148,7 +148,7 @@ gnuplot = "0.0.46"
 gungraun = "0.20.0"
 insta = "1.47"
 rand = "0.10.0"
-serde_json = { version = "=1.0.154" }
+serde_json = { version = "=1.0.157" }
 serial_test = "=3.5.0"
 shell-quote = "0.8.0"
 shlex = "2.0.1"
@@ -159,7 +159,7 @@ which = "8.0.2"
 nix = { version = "0.32.0", features = ["fs", "poll", "signal"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"], optional = true }
+windows-sys = { version = "0.101.0", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"], optional = true }
 
 [lints.clippy]
 collapsible_match = "allow"
