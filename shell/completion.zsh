@@ -27,7 +27,6 @@ _sk() {
 '--algo=[Fuzzy matching algorithm]:ALGORITHM:((arinae\:"Arinae\: typo-resistant & natural algorithm, default"
 clangd\:"Clangd fuzzy matching algorithm"
 fzy\:"Fzy matching algorithm (https\://github.com/jhawthorn/fzy)"
-frizbee\:"Frizbee matching algorithm, typo resistant"
 skim_v2\:"Previous skim fuzzy matching algorithm (v2)"))' \
 '--case=[Case sensitivity]:CASE:((respect\:"Case-sensitive matching"
 ignore\:"Case-insensitive matching"
@@ -84,8 +83,6 @@ quadrant-outside\:""))' \
 '--cmd-history-size=[Maximum number of query history entries to keep]:CMD_HISTORY_SIZE:_default' \
 '--preview=[Preview command]:PREVIEW:_default' \
 '--preview-window=[Preview window layout]:PREVIEW_WINDOW:_default' \
-'--image=[Enable image preview]::IMAGE:((detect\:"Default\: automatically detect the available backend at startup"
-halfblocks\:"Force halfblocks if you want blurry previews but a faster startup or if the detection fails"))' \
 '-q+[Initial query]:QUERY:_default' \
 '--query=[Initial query]:QUERY:_default' \
 '--cmd-query=[Initial query in interactive mode]:CMD_QUERY:_default' \

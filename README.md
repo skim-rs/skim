@@ -160,7 +160,7 @@ Any of the following applies:
     $ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/skim-rs/skim/releases/latest/download/skim-installer.sh | sh
     ```
 - Using Binary: Simply [download the sk executable](https://github.com/skim-rs/skim/releases) directly.
-- Install from [crates.io](https://crates.io/): `cargo install skim`
+- Install from [crates.io](https://crates.io/): `cargo install skim --features image` (drop `--features image` to skip image previews)
 - Build Manually:
     ```sh
     $ git clone --depth 1 git@github.com:skim-rs/skim.git ~/.skim

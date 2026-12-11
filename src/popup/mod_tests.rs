@@ -104,12 +104,148 @@ fn check_env_false_when_already_in_popup() {
     unsafe { std::env::remove_var("_SKIM_POPUP") };
 }
 
+// ── env helpers ───────────────────────────────────────────────────────────
+
+/// Sets (or removes) an env var and restores the old value on drop.
+/// Only use it in `#[serial]` tests: the environment is process-global.
+struct EnvVar(&'static str, Option<std::ffi::OsString>);
+
+impl EnvVar {
+    fn set(key: &'static str, value: Option<&std::ffi::OsStr>) -> Self {
+        let old = std::env::var_os(key);
+        // SAFETY: callers are serialised by #[serial]; no concurrent env access.
+        unsafe {
+            match value {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+        Self(key, old)
+    }
+}
+
+impl Drop for EnvVar {
+    fn drop(&mut self) {
+        // SAFETY: see `EnvVar::set`.
+        unsafe {
+            match &self.1 {
+                Some(v) => std::env::set_var(self.0, v),
+                None => std::env::remove_var(self.0),
+            }
+        }
+    }
+}
+
+/// A temp dir that holds a file `name` with permission bits `mode`.
+fn dir_with_file(name: &str, mode: u32) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(name);
+    std::fs::write(&file, "").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    dir
+}
+
+// ── on_path ───────────────────────────────────────────────────────────────
+
 #[test]
 #[serial_test::serial]
-fn check_env_reflects_multiplexer_availability() {
-    // SAFETY: serialised by #[serial]; no concurrent reads of _SKIM_POPUP.
-    unsafe { std::env::remove_var("_SKIM_POPUP") };
-    // Outside a popup, the result mirrors whether a multiplexer is available.
-    let expected = tmux::is_available() || zellij::is_available();
-    assert_eq!(check_env(), expected);
+fn on_path_false_when_path_unset() {
+    let _path = EnvVar::set("PATH", None);
+    assert!(!on_path("sk-test-bin"));
+}
+
+#[test]
+#[serial_test::serial]
+fn on_path_true_when_executable_in_path() {
+    let dir = dir_with_file("sk-test-bin", 0o755);
+    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
+    assert!(on_path("sk-test-bin"));
+}
+
+#[test]
+#[serial_test::serial]
+fn on_path_false_when_no_match() {
+    let dir = dir_with_file("other-bin", 0o755);
+    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
+    assert!(!on_path("sk-test-bin"));
+}
+
+#[test]
+#[serial_test::serial]
+fn on_path_false_when_not_executable() {
+    let dir = dir_with_file("sk-test-bin", 0o644);
+    let _path = EnvVar::set("PATH", Some(dir.path().as_os_str()));
+    assert!(!on_path("sk-test-bin"));
+}
+
+// ── is_available ──────────────────────────────────────────────────────────
+
+#[test]
+#[serial_test::serial]
+fn tmux_is_available_needs_env_and_binary() {
+    let with_bin = dir_with_file("tmux", 0o755);
+    let without_bin = tempfile::tempdir().unwrap();
+
+    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
+    let _env = EnvVar::set("TMUX", Some("1".as_ref()));
+    assert!(tmux::is_available());
+    let _env = EnvVar::set("TMUX", None);
+    assert!(!tmux::is_available());
+    let _env = EnvVar::set("TMUX", Some("1".as_ref()));
+    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
+    assert!(!tmux::is_available());
+}
+
+#[test]
+#[serial_test::serial]
+fn zellij_is_available_needs_env_and_binary() {
+    let with_bin = dir_with_file("zellij", 0o755);
+    let without_bin = tempfile::tempdir().unwrap();
+
+    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
+    let _env = EnvVar::set("ZELLIJ", Some("0".as_ref()));
+    assert!(zellij::is_available());
+    let _env = EnvVar::set("ZELLIJ", None);
+    assert!(!zellij::is_available());
+    let _env = EnvVar::set("ZELLIJ", Some("0".as_ref()));
+    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
+    assert!(!zellij::is_available());
+}
+
+// ── check_env (controlled environment) ───────────────────────────────────
+
+#[test]
+#[serial_test::serial]
+fn check_env_true_only_with_available_multiplexer() {
+    let with_bin = dir_with_file("zellij", 0o755);
+    let without_bin = tempfile::tempdir().unwrap();
+    let _popup = EnvVar::set("_SKIM_POPUP", None);
+    let _tmux = EnvVar::set("TMUX", None);
+    let _zellij = EnvVar::set("ZELLIJ", Some("0".as_ref()));
+
+    let _path = EnvVar::set("PATH", Some(with_bin.path().as_os_str()));
+    assert!(check_env());
+    let _path = EnvVar::set("PATH", Some(without_bin.path().as_os_str()));
+    assert!(!check_env());
+}
+
+// ── create_ipc_dir ────────────────────────────────────────────────────────
+
+#[test]
+fn create_ipc_dir_is_private_and_removed_on_drop() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let dir = create_ipc_dir(base.path()).expect("dir should be created");
+    let path = dir.0.clone();
+    assert!(path.starts_with(base.path()));
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o700);
+    drop(dir);
+    assert!(!path.exists());
+}
+
+#[test]
+fn create_ipc_dir_returns_none_on_failure() {
+    let base = tempfile::tempdir().unwrap();
+    assert!(create_ipc_dir(&base.path().join("missing")).is_none());
 }

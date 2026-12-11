@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::fmt::Write as FmtWrite;
 use std::io::{BufRead as _, BufReader, BufWriter, IsTerminal as _, Write as _};
 use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +18,7 @@ use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
+use nix::unistd::{AccessFlags, access, mkfifo};
 
 use crate::item::MatchedItem;
 use crate::tui::Event;
@@ -96,16 +97,11 @@ pub fn check_env() -> bool {
 #[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
-    // Private dir for downstream output. `create` fails if the path exists, so it cannot be hijacked.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("sk-popup-{}-{nanos}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&temp_dir).ok()?;
+    let temp_dir = create_ipc_dir(&std::env::temp_dir())?;
 
-    debug!("Created temp dir {}", temp_dir.display());
-    let tmp_stdout = temp_dir.join("stdout");
-    let tmp_stdin = temp_dir.join("stdin");
+    debug!("Created temp dir {}", temp_dir.0.display());
+    let tmp_stdout = temp_dir.0.join("stdout");
+    let tmp_stdin = temp_dir.0.join("stdin");
 
     let has_piped_input = !std::io::stdin().is_terminal();
     let mut stdin_reader = BufReader::new(std::io::stdin());
@@ -240,7 +236,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     let mut stdout_bytes = std::fs::read_to_string(tmp_stdout).unwrap_or_default();
     stdout_bytes.pop();
     let mut stdout = stdout_bytes.split(output_ending);
-    let _ = std::fs::remove_dir_all(temp_dir);
+    drop(temp_dir);
 
     debug!("popup stdout: {stdout:?}");
 
@@ -310,9 +306,32 @@ fn push_quoted_arg(args_str: &mut String, arg: &str) {
     let _ = write!(args_str, " {}", crate::util::quote_shell_arg(arg));
 }
 
-// shortcut: does not check the executable bit, use `which` if a non-executable file shadows the binary.
+/// Removes the IPC directory on drop, so it is also cleaned up when a panic unwinds.
+struct IpcDir(PathBuf);
+
+impl Drop for IpcDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Create a private (0700) IPC dir in `base`. `create` fails if the path exists, so it cannot be hijacked.
+fn create_ipc_dir(base: &Path) -> Option<IpcDir> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = base.join(format!("sk-popup-{}-{nanos}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    Some(IpcDir(dir))
+}
+
 fn on_path(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(bin).is_file()))
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            let p = dir.join(bin);
+            p.is_file() && access(&p, AccessFlags::X_OK).is_ok()
+        })
+    })
 }
 
 fn sanitize_value(value: String) -> String {

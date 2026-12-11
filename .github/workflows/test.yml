@@ -109,6 +109,12 @@ jobs:
           }
           # Do not use `--all-targets` to avoid running benches.
           cargo nextest run --release --locked --profile ci --bins --lib --examples --tests
+      - name: Run optional-feature tests (frizbee, image)
+        env:
+          LC_ALL: en_US.UTF-8
+          TERM: xterm-256color
+        # Only the suites with feature-gated snapshots: the default run above covers the rest.
+        run: cargo nextest run --release --locked --profile ci --features frizbee,image --test matcher --test preview
       - name: Show snapshot diffs on failure
         if: failure()
         run: |

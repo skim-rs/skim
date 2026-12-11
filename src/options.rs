@@ -265,8 +265,11 @@ pub struct SkimOptions {
     /// - clangd  Used in clangd for keyword completion
     ///
     /// - fzy     Algorithm from fzy (<https://github.com/jhawthorn/fzy>)
-    ///
-    /// - frizbee Algorithm used in the blink.cmp neovim plugin
+    #[cfg_attr(
+        feature = "frizbee",
+        doc = "",
+        doc = " - frizbee Algorithm used in the blink.cmp neovim plugin"
+    )]
     #[cfg_attr(
         feature = "cli",
         arg(
@@ -290,7 +293,14 @@ pub struct SkimOptions {
 
     /// Enable typo-tolerant matching
     ///
-    /// For fzy and frizbee, --typos uses an adaptive limit (`pattern_length` / 4),
+    #[cfg_attr(
+        not(feature = "frizbee"),
+        doc = " For fzy, --typos uses an adaptive limit (`pattern_length` / 4),"
+    )]
+    #[cfg_attr(
+        feature = "frizbee",
+        doc = " For fzy and frizbee, --typos uses an adaptive limit (`pattern_length` / 4),"
+    )]
     /// and --typos=N sets the maximum number of typos.
     /// Arinae uses its own typo model; any non-zero value enables it without setting a limit.
     /// --typos=0 disables typo tolerance. Ignored by `skim_v2` and clangd.
