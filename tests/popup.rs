@@ -59,7 +59,7 @@ fn tmux_via_skim_default_options() -> Result<()> {
     let tmux = ZellijController::new()?;
     let outfile = setup_tmux_mock(&tmux)?;
     // Run sk with SKIM_DEFAULT_OPTIONS=--tmux set inline so the popup path is exercised.
-    let cmd = format!("SKIM_DEFAULT_OPTIONS='--tmux' {}", crate::common::SK);
+    let cmd = format!("SKIM_DEFAULT_OPTIONS='--tmux' {}", crate::common::sk_sh());
     tmux.send_keys(&[Str(&cmd), Enter])?;
     tmux.until(|_| Path::new(&outfile).exists())?;
     let cmd = get_tmux_cmd(&outfile)?;
@@ -196,7 +196,7 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
         [ -n \"$TMUX_PANE\" ] && {{ [ \"${{SKIM_TMUX:-0}}\" != 0 ] || [ -n \"$SKIM_TMUX_OPTS\" ]; }} &&
             echo \"{} --tmux=${{SKIM_TMUX_OPTS:-center,${{SKIM_TMUX_HEIGHT:-40%}}}}\" || echo sk
     }}",
-        crate::common::SK
+        crate::common::sk_sh()
     );
     // `$TMUX_PANE`/`$SKIM_TMUX` are what make the widget switch to a popup; the
     // harness runs skim inside Zellij, so provide them explicitly.

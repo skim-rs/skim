@@ -1,0 +1,59 @@
+name: Nix
+
+on:
+  workflow_dispatch:
+  # Build on PRs to spot sandbox/dependency issues early. PRs never push to the cache.
+  pull_request:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CACHIX_CACHE: skim
+
+jobs:
+  cachix:
+    name: Build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: x86_64-darwin
+            runner: macos-15-intel
+          - system: aarch64-darwin
+            runner: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # Push only the default package below, not every built dependency.
+          skipPush: true
+      - name: Build default package
+        run: nix build .#default --print-build-logs
+      - name: Push and pin
+        if: github.event_name != 'pull_request'
+        env:
+          # Release tags pin `skim-<system>`, master pins `skim-latest-<system>`.
+          PIN: ${{ startsWith(github.ref, 'refs/tags/') && 'skim' || 'skim-latest' }}-${{ matrix.system }}
+        run: |
+          out="$(readlink -f result)"
+          cachix push "$CACHIX_CACHE" "$out"
+          cachix pin "$CACHIX_CACHE" "$PIN" "$out" --keep-revisions 3

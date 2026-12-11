@@ -21,23 +21,13 @@ pub fn echo_command(args: &str) -> String {
 /// Raw binary path. Use `Command::new(SK)` to spawn directly; apply
 /// `SKIM_ENV_REMOVES` via `.env_remove()` on the command when needed.
 /// For shell-command strings (e.g. sent to tmux) prepend `SKIM_SHELL_ENV_CLEAR`.
-#[cfg(all(unix, debug_assertions, coverage))]
-pub static SK: &str = "./target/llvm-cov-target/debug/sk";
-#[cfg(all(unix, debug_assertions, not(coverage)))]
-pub static SK: &str = "./target/debug/sk";
-#[cfg(all(unix, not(debug_assertions), coverage))]
-pub static SK: &str = "./target/llvm-cov-target/release/sk";
-#[cfg(all(unix, not(debug_assertions), not(coverage)))]
-pub static SK: &str = "./target/release/sk";
+pub static SK: &str = env!("CARGO_BIN_EXE_sk");
 
-#[cfg(all(windows, debug_assertions, coverage))]
-pub static SK: &str = r".\target\llvm-cov-target\debug\sk.exe";
-#[cfg(all(windows, debug_assertions, not(coverage)))]
-pub static SK: &str = r".\target\debug\sk.exe";
-#[cfg(all(windows, not(debug_assertions), coverage))]
-pub static SK: &str = r".\target\llvm-cov-target\release\sk.exe";
-#[cfg(all(windows, not(debug_assertions), not(coverage)))]
-pub static SK: &str = r".\target\release\sk.exe";
+/// `SK` quoted for a bash command line: the path is absolute and can contain spaces.
+/// Forward slashes because bash treats `\` as an escape (Windows paths).
+pub fn sk_sh() -> String {
+    shlex::try_quote(&SK.replace('\\', "/")).unwrap().into_owned()
+}
 
 /// Environment variables that sk tests must clear so `SKIM_DEFAULT_OPTIONS`
 /// and friends don't leak in from the outer test environment.
