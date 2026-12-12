@@ -56,3 +56,16 @@ jobs:
           out="$(readlink -f result)"
           cachix push "$CACHIX_CACHE" "$out"
           cachix pin "$CACHIX_CACHE" "$PIN" "$out" --keep-revisions 3
+
+  stable-branch:
+    name: Move stable branch
+    # Lets flake users track the latest release with `github:skim-rs/skim/stable`.
+    # Runs after the cache push so `stable` never points to an uncached build. Skips prereleases.
+    needs: cachix
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - run: git push --force origin "HEAD:refs/heads/stable"
