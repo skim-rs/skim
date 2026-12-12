@@ -68,6 +68,8 @@ jobs:
     concurrency:
       group: nix-stable-branch
       cancel-in-progress: false
+      # Keep every pending promotion: the default queue cancels a pending run when the next one arrives.
+      queue: max
     permissions:
       contents: write
     steps:

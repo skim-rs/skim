@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/nix.yml:
+    ignore:
+      # shortcut: actionlint 1.7.12 does not know `concurrency.queue` (documented by GitHub), remove once it does.
+      - 'unexpected key "queue" for "concurrency" section'

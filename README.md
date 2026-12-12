@@ -169,7 +169,7 @@ environment.systemPackages = [ pkgs.skim ]; # or home.packages
 
 #### From the flake
 
-`github:skim-rs/skim` follows `master`. To follow the latest release, use `github:skim-rs/skim/stable`: CI moves this branch to each release tag, so `nix flake update skim` gets the new release.
+`github:skim-rs/skim` follows `master`. To follow the latest release, use `github:skim-rs/skim/stable`: CI moves this branch to the newest stable (non-prerelease) release tag, so `nix flake update skim` gets the new release.
 
 ##### Binary cache
 

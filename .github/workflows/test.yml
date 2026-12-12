@@ -309,7 +309,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-crashes-${{ runner.os }}
+          name: fuzz-crashes-${{ matrix.build }}
           path: fuzz/artifacts/
           if-no-files-found: ignore
 
