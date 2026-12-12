@@ -64,7 +64,7 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -88,7 +88,7 @@ jobs:
           path: plan-dist-manifest.json
 
   custom-test:
-    uses: ./.github/workflows/test.yml
+    uses: $/.github/workflows/test.yml
     secrets: inherit
     permissions:
       "contents": "write"
@@ -135,6 +135,10 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ join(matrix.targets, '-') }}
+          cache-provider: ${{ matrix.cache_provider }}
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
@@ -224,7 +228,7 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
-    uses: ./.github/workflows/package.yml
+    uses: $/.github/workflows/package.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
@@ -301,7 +305,7 @@ jobs:
       - plan
       - host
     if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
-    uses: ./.github/workflows/publish.yml
+    uses: $/.github/workflows/publish.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
@@ -315,7 +319,7 @@ jobs:
       - plan
       - host
     if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
-    uses: ./.github/workflows/winget.yml
+    uses: $/.github/workflows/winget.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
@@ -329,7 +333,7 @@ jobs:
       - plan
       - host
     if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
-    uses: ./.github/workflows/apt.yml
+    uses: $/.github/workflows/apt.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     secrets: inherit

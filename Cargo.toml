@@ -59,7 +59,7 @@ gungraun = ["frizbee"]
 # Enable image previews (renders the preview argument as an image)
 image = ["dep:image", "dep:ratatui-image"]
 # Enable the IPC socket (--listen / --remote), driving skim from other processes
-listen = ["dep:ron", "dep:serde", "dep:windows-sys", "nix/user"]
+listen = ["dep:ron", "dep:serde", "dep:windows-sys", "nix/socket", "nix/user"]
 
 [lib]
 name = "skim"

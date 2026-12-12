@@ -21,6 +21,19 @@ async fn listener_accepts_same_user() {
     drop(peer);
 }
 
+/// `sk --remote` writes and closes before skim accepts: the peer check must still pass (macOS regression).
+#[cfg(all(feature = "listen", unix))]
+#[tokio::test]
+async fn listener_accepts_client_that_already_closed() {
+    use std::io::Write as _;
+    let name = format!("skim-test-closed-{}", std::process::id());
+    let mut listener = crate::ipc::Listener::bind(&name).unwrap();
+    let mut client = crate::ipc::connect(&name).unwrap();
+    writeln!(client, "up").unwrap();
+    drop(client);
+    listener.accept().await.unwrap();
+}
+
 #[test]
 fn enqueue_items_batches_in_order_and_closes_when_sender_is_dropped() {
     let (_, rx) = enqueue_items((0..1025).map(|index| index.to_string())).unwrap();

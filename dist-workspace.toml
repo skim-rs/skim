@@ -4,13 +4,13 @@ members = ["cargo:."]
 # Config for 'dist'
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
-cargo-dist-version = "0.32.0"
+cargo-dist-version = "0.34.0"
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell", "msi"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "aarch64-pc-windows-msvc", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Whether to install an updater program
@@ -25,6 +25,8 @@ global-artifacts-jobs = ["./package"]
 publish-jobs = ["./publish", "./winget", "./apt"]
 # Whether to publish prereleases to package managers
 publish-prereleases = true
+# TODO: remove before merging (then rerun `dist generate`); only here to inspect the release artifacts on this PR.
+pr-run-mode = "upload"
 
 [dist.github-custom-job-permissions.test]
 contents = "write"
@@ -33,3 +35,7 @@ id-token = "write"
 [dist.github-custom-job-permissions.apt]
 contents = "write"
 id-token = "write"
+
+[dist.github-custom-runners]
+# The default cargo-xwin Linux container cannot build the MSI (WiX is Windows-only), and windows-11-arm has no WiX.
+aarch64-pc-windows-msvc = "windows-2022"

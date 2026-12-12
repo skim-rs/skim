@@ -97,6 +97,7 @@ The skim project contains several components:
 | Windows        | Scoop           | `scoop install skim`         |
 | Debian/Ubuntu  | apt             |   see below                  |
 | Fedora/RHEL    | dnf             |   see below                  |
+| NixOS/Nix      | nix             |   see below                  |
 
 <a href="https://repology.org/project/skim-fuzzy-finder/versions">
     <img src="https://repology.org/badge/vertical-allrepos/skim-fuzzy-finder.svg?columns=4" alt="Packaging status">
@@ -149,6 +150,80 @@ sudo dnf install skim
 
 Alternatively, `.rpm` packages are attached directly to every [release](https://github.com/skim-rs/skim/releases/latest).
 Download it and run `sudo rpm -i skim-*.x86_64.rpm`
+
+### Nix
+
+#### From nixpkgs
+
+`skim` is packaged in nixpkgs:
+
+```sh
+nix profile install nixpkgs#skim
+```
+
+Or in your NixOS / home-manager configuration:
+
+```nix
+environment.systemPackages = [ pkgs.skim ]; # or home.packages
+```
+
+#### From the flake
+
+`github:skim-rs/skim` follows `master`. To follow the latest release, use `github:skim-rs/skim/stable`: CI moves this branch to the newest stable (non-prerelease) release tag, so `nix flake update skim` gets the new release.
+
+##### Binary cache
+
+Prebuilt binaries are available on [cachix](https://skim.cachix.org).
+The flake declares this cache in its `nixConfig`, so `nix profile install` asks you to accept it on the first use (or pass `--accept-flake-config`).
+Your user must be in `trusted-users` for this to apply. Otherwise, add the cache to your system configuration.
+When you use skim as an input of your own flake (the overlay below), Nix ignores skim's `nixConfig`: you must always add the cache to your configuration:
+
+```nix
+# NixOS configuration
+nix.settings = {
+  extra-substituters = [ "https://skim.cachix.org" ];
+  extra-trusted-public-keys = [ "skim.cachix.org-1:9IEr+Vug4/F2sY1uaXDuHOtqi+dUL1FJZeHTOsp8wkg=" ];
+};
+```
+
+Or, on other systems, in `/etc/nix/nix.conf`:
+
+```
+extra-substituters = https://skim.cachix.org
+extra-trusted-public-keys = skim.cachix.org-1:9IEr+Vug4/F2sY1uaXDuHOtqi+dUL1FJZeHTOsp8wkg=
+```
+
+##### With `nix profile`
+
+```sh
+nix profile install github:skim-rs/skim
+```
+
+##### As a flake input, with an overlay
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    skim.url = "github:skim-rs/skim";
+  };
+
+  outputs = { nixpkgs, skim, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ({ pkgs, ... }: {
+          # Replace pkgs.skim with the flake's build
+          nixpkgs.overlays = [ skim.overlays.default ];
+          environment.systemPackages = [ pkgs.skim ];
+        })
+        ./configuration.nix
+      ];
+    };
+  };
+}
+```
+
+Then use `pkgs.skim` as usual. To toggle features, override the package, e.g. `skim.packages.${system}.default.override { withImage = false; }`.
 
 ## Manually
 
