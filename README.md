@@ -174,8 +174,9 @@ environment.systemPackages = [ pkgs.skim ]; # or home.packages
 ##### Binary cache
 
 Prebuilt binaries are available on [cachix](https://skim.cachix.org).
-The flake declares this cache in its `nixConfig`, so Nix asks you to accept it on the first use (or pass `--accept-flake-config`).
-Your user must be in `trusted-users` for this to apply. Otherwise, add the cache to your system configuration:
+The flake declares this cache in its `nixConfig`, so `nix profile install` asks you to accept it on the first use (or pass `--accept-flake-config`).
+Your user must be in `trusted-users` for this to apply. Otherwise, add the cache to your system configuration.
+When you use skim as an input of your own flake (the overlay below), Nix ignores skim's `nixConfig`: you must always add the cache to your configuration:
 
 ```nix
 # NixOS configuration
