@@ -25,6 +25,8 @@ global-artifacts-jobs = ["./package"]
 publish-jobs = ["./publish", "./winget", "./apt"]
 # Whether to publish prereleases to package managers
 publish-prereleases = true
+# TODO: remove before merging (then rerun `dist generate`); only here to inspect the release artifacts on this PR.
+pr-run-mode = "upload"
 
 [dist.github-custom-job-permissions.test]
 contents = "write"
@@ -33,3 +35,7 @@ id-token = "write"
 [dist.github-custom-job-permissions.apt]
 contents = "write"
 id-token = "write"
+
+[dist.github-custom-runners]
+# The default cargo-xwin Linux container cannot build the MSI (WiX is Windows-only), and windows-11-arm has no WiX.
+aarch64-pc-windows-msvc = "windows-2022"
