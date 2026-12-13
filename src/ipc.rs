@@ -79,7 +79,13 @@ impl Listener {
 
 #[cfg(unix)]
 pub(crate) fn check_peer_user(stream: &Stream, uid: nix::unistd::Uid) -> io::Result<()> {
-    if stream.peer_cred()?.uid() != uid.as_raw() {
+    // Not tokio's peer_cred on Apple: it also reads LOCAL_PEEREPID, which fails with ENOTCONN once the client has
+    // closed, as `sk --remote` does right after its write. getpeereid reads the credentials saved at connect time.
+    #[cfg(target_vendor = "apple")]
+    let peer = nix::unistd::getpeereid(stream)?.0.as_raw();
+    #[cfg(not(target_vendor = "apple"))]
+    let peer = stream.peer_cred()?.uid();
+    if peer != uid.as_raw() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "peer user ID does not match",

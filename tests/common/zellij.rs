@@ -619,8 +619,16 @@ impl ZellijController {
         // buffered by the pane PTY even if bash is still starting up. Re-send on
         // each retry in case the very first keystrokes raced shell startup.
         let deadline = Instant::now() + FIRST_RENDER_BUDGET;
+        let mut last_send: Option<Instant> = None;
         loop {
-            self.write_bytes(format!("unset PROMPT_COMMAND HISTFILE HISTCONTROL; PS1='{PROMPT}'; clear\r").as_bytes())?;
+            // Each copy echoes PROMPT_COMMAND again: re-sending faster than a slow shell (x64 zellij
+            // emulated on arm64 Windows) runs them builds a typeahead backlog that never drains.
+            if last_send.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                self.write_bytes(
+                    format!("unset PROMPT_COMMAND HISTFILE HISTCONTROL; PS1='{PROMPT}'; clear\r").as_bytes(),
+                )?;
+                last_send = Some(Instant::now());
+            }
             let lines = self.capture()?;
             if lines.first().is_some_and(|l| l.starts_with(PROMPT.trim_end()))
                 && !lines.iter().any(|l| l.contains("PROMPT_COMMAND"))

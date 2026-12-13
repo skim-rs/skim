@@ -28,14 +28,20 @@ jobs:
       # cancel the others, so we still get a clear signal from Linux and macOS.
       fail-fast: false
       matrix: &matrix
-        build: [linux, macos, windows]
+        build: [linux, linux-arm, macos, macos-intel, windows, windows-arm]
         include:
           - build: linux
             runner: ubuntu-latest
+          - build: linux-arm
+            runner: ubuntu-24.04-arm
           - build: macos
             runner: macos-latest
+          - build: macos-intel
+            runner: macos-15-intel
           - build: windows
             runner: windows-latest
+          - build: windows-arm
+            runner: windows-11-arm
     permissions:
       contents: read
     steps:
@@ -53,22 +59,15 @@ jobs:
       - name: Install zellij (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        # The release zip, not winget: winget is missing on windows-11-arm. Zellij has
+        # no arm64 build, so windows-11-arm runs this x64 binary under emulation.
         run: |
           $ErrorActionPreference = 'Stop'
-          winget install --exact --id Zellij.Zellij --version 0.44.3 --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity
-          # The winget package is an MSI that installs zellij and adds its dir to
-          # the machine PATH in the registry. Neither the current process nor
-          # GITHUB_PATH sees that until reloaded, so refresh PATH from the
-          # registry (with a Program Files fallback), then expose zellij's dir to
-          # later steps.
-          $env:PATH = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:PATH
-          $exe = (Get-Command zellij.exe -ErrorAction SilentlyContinue).Source
-          if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files' -Recurse -Filter zellij.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
-          if (-not $exe) { throw "zellij.exe not found after winget install" }
-          $dir = Split-Path -Parent $exe
-          Write-Host "zellij installed at: $dir"
+          $dir = Join-Path $env:RUNNER_TEMP 'zellij'
+          Invoke-WebRequest -Uri 'https://github.com/zellij-org/zellij/releases/download/v0.44.3/zellij-x86_64-pc-windows-msvc.zip' -OutFile "$dir.zip"
+          Expand-Archive -Path "$dir.zip" -DestinationPath $dir
           Add-Content -Path $env:GITHUB_PATH -Value $dir
-          & $exe --version
+          & (Join-Path $dir 'zellij.exe') --version
       - name: Show locale
         run: locale
         if: runner.os != 'Windows'
@@ -130,6 +129,37 @@ jobs:
             fi
           done
         shell: bash
+
+  nextest-musl:
+    name: nextest (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - *zellij-install
+      - *checkout
+      - *toolchain
+      - *nextest-install
+      - *cache
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add ${{ matrix.target }}
+      - name: Run tests
+        env:
+          LC_ALL: en_US.UTF-8
+          TERM: xterm-256color
+        run: cargo nextest run --release --locked --profile ci --target ${{ matrix.target }} --bins --lib --examples --tests
 
   coverage:
     runs-on: ubuntu-latest
@@ -224,7 +254,20 @@ jobs:
       contents: read
     runs-on: ${{matrix.runner}}
     strategy:
-      matrix: *matrix
+      # Not *matrix: Rust has no AddressSanitizer for aarch64-pc-windows-msvc, which the Windows fuzz link needs.
+      matrix:
+        build: [linux, linux-arm, macos, macos-intel, windows]
+        include:
+          - build: linux
+            runner: ubuntu-latest
+          - build: linux-arm
+            runner: ubuntu-24.04-arm
+          - build: macos
+            runner: macos-latest
+          - build: macos-intel
+            runner: macos-15-intel
+          - build: windows
+            runner: windows-latest
     steps:
       - *checkout
       - *toolchain
@@ -266,7 +309,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-crashes-${{ runner.os }}
+          name: fuzz-crashes-${{ matrix.build }}
           path: fuzz/artifacts/
           if-no-files-found: ignore
 
@@ -309,6 +352,7 @@ jobs:
     if: always()
     needs:
       - nextest
+      - nextest-musl
       - coverage
       - clippy
       - rustfmt

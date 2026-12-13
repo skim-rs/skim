@@ -36,6 +36,11 @@
         default = skim;
       });
 
+      # Reuses the flake's build (not final.callPackage) so it hits the skim.cachix.org cache.
+      overlays.default = final: prev: {
+        skim = inputs.self.packages.${final.stdenv.hostPlatform.system}.default;
+      };
+
       formatter = eachSystem (system: (pkgsFor system).nixfmt);
     };
 }

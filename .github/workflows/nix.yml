@@ -56,3 +56,32 @@ jobs:
           out="$(readlink -f result)"
           cachix push "$CACHIX_CACHE" "$out"
           cachix pin "$CACHIX_CACHE" "$PIN" "$out" --keep-revisions 3
+
+  stable-branch:
+    name: Move stable branch
+    # Lets flake users track the latest release with `github:skim-rs/skim/stable`.
+    # Runs after the cache push so `stable` never points to an uncached build. Skips prereleases.
+    needs: cachix
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    # One promotion at a time for all tags, so the check below and the push cannot interleave.
+    concurrency:
+      group: nix-stable-branch
+      cancel-in-progress: false
+      # Keep every pending promotion: the default queue cancels a pending run when the next one arrives.
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: Push to stable if this is the newest release
+        env:
+          TAG: ${{ github.ref_name }}
+        # A late run for an older tag (or a hotfix on an older line) must not move `stable` backward.
+        run: |
+          newest="$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' | grep -v -- - | sort -V | tail -n1)"
+          if [ "$newest" != "$TAG" ]; then
+            echo "::notice::$TAG is not the newest release ($newest), stable stays as is"
+            exit 0
+          fi
+          git push --force origin "HEAD:refs/heads/stable"
