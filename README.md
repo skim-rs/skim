@@ -170,6 +170,7 @@ environment.systemPackages = [ pkgs.skim ]; # or home.packages
 #### From the flake
 
 `github:skim-rs/skim` follows `master`. To follow the latest release, use `github:skim-rs/skim/stable`: CI moves this branch to the newest stable (non-prerelease) release tag, so `nix flake update skim` gets the new release.
+The flake outputs below are new: `stable` has them only from the first release after v5.9.0. Until then, use `master`.
 
 ##### Binary cache
 
@@ -223,7 +224,7 @@ nix profile install github:skim-rs/skim
 }
 ```
 
-Then use `pkgs.skim` as usual. To toggle features, override the package, e.g. `skim.packages.${system}.default.override { withImage = false; }`.
+Then use `pkgs.skim` as usual. To toggle features, override it, e.g. `(pkgs.skim.override { withImage = false; })` in `environment.systemPackages`. An overridden package is not in the binary cache, so Nix builds it from source.
 
 ## Manually
 

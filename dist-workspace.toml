@@ -25,8 +25,6 @@ global-artifacts-jobs = ["./package"]
 publish-jobs = ["./publish", "./winget", "./apt"]
 # Whether to publish prereleases to package managers
 publish-prereleases = true
-# TODO: remove before merging (then rerun `dist generate`); only here to inspect the release artifacts on this PR.
-pr-run-mode = "upload"
 
 [dist.github-custom-job-permissions.test]
 contents = "write"
