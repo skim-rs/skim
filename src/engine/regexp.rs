@@ -5,7 +5,7 @@ use regex::Regex;
 
 use crate::engine::util::regex_match;
 use crate::item::RankBuilder;
-use crate::{CaseMatching, MatchEngine, MatchRange, MatchResult, SkimItem};
+use crate::{CaseMatching, MatchEngine, MatchRange, MatchResult, Rank, SkimItem};
 use std::cmp::min;
 
 //------------------------------------------------------------------------------
@@ -41,12 +41,9 @@ impl RegexEngine {
     pub fn build(self) -> Self {
         self
     }
-}
 
-impl MatchEngine for RegexEngine {
-    fn match_item(&self, item: &dyn SkimItem) -> Option<MatchResult> {
+    fn rank_and_range(&self, item: &dyn SkimItem, item_text: &str) -> Option<(Rank, std::ops::Range<usize>)> {
         let mut matched_result = None;
-        let item_text = item.text();
         let default_range = [(0, item_text.len())];
         for &(start, end) in item.get_matching_ranges().unwrap_or(&default_range) {
             let start = min(start, item_text.len());
@@ -67,10 +64,22 @@ impl MatchEngine for RegexEngine {
         let (begin, end) = matched_result?;
         let score = i32::try_from(end - begin).unwrap_or(i32::MAX);
 
+        Some((self.rank_builder.build_rank(score, begin, end, item_text), begin..end))
+    }
+}
+
+impl MatchEngine for RegexEngine {
+    fn match_item(&self, item: &dyn SkimItem) -> Option<MatchResult> {
+        let text = item.text();
+        let (rank, range) = self.rank_and_range(item, &text)?;
         Some(MatchResult {
-            rank: self.rank_builder.build_rank(score, begin, end, &item_text),
-            matched_range: MatchRange::from_byte_range(&item_text, begin..end),
+            rank,
+            matched_range: MatchRange::from_byte_range(&text, range),
         })
+    }
+
+    fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
+        self.rank_and_range(item, &item.text()).map(|(rank, _)| rank)
     }
 }
 

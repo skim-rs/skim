@@ -543,6 +543,24 @@ mod tests {
     }
 
     #[test]
+    fn exact_and_regex_rank_without_highlights() {
+        for (regex, exact, queries) in [(true, false, ["é+", "[", "^"]), (false, true, ["é", "!é", "^é$"])] {
+            let options = SkimOptionsBuilder::default().regex(regex).exact(exact).build().unwrap();
+            let factory = Matcher::create_engine_factory(&options);
+            for query in queries {
+                let engine = factory.create_engine(query);
+                for text in ["héé", "é", "foo", ""] {
+                    let item = text.to_owned();
+                    assert_eq!(
+                        engine.match_rank(&item),
+                        engine.match_item(&item).map(|result| result.rank)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn regex_factory_uses_configured_tiebreak() {
         let options = SkimOptionsBuilder::default()
             .regex(true)
