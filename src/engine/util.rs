@@ -1,6 +1,18 @@
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
+fn normalized_chars(c: char) -> impl Iterator<Item = char> {
+    c.nfd()
+        .filter(|&ch| !unicode_normalization::char::is_combining_mark(ch))
+}
+
+pub(crate) fn normalize(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_owned();
+    }
+    s.chars().flat_map(normalized_chars).collect()
+}
+
 /// Normalize a string and return a mapping from normalized char indices to original char indices.
 ///
 /// Returns (`normalized_string`, mapping) where mapping[i] gives the original char index
@@ -10,12 +22,9 @@ pub fn normalize_with_char_mapping(s: &str) -> (String, Vec<usize>) {
     let mut mapping = Vec::new();
 
     for (orig_char_idx, orig_char) in s.chars().enumerate() {
-        // Decompose this character into NFD form
-        for decomposed_char in orig_char.nfd() {
-            if !unicode_normalization::char::is_combining_mark(decomposed_char) {
-                normalized.push(decomposed_char);
-                mapping.push(orig_char_idx);
-            }
+        for ch in normalized_chars(orig_char) {
+            normalized.push(ch);
+            mapping.push(orig_char_idx);
         }
     }
 
@@ -41,6 +50,13 @@ pub fn contains_upper(string: &str) -> bool {
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalization_without_mapping_keeps_the_same_text() {
+        for input in ["", "hello", "café", "a\u{301}", "한글", "İΣ"] {
+            assert_eq!(normalize(input), normalize_with_char_mapping(input).0);
+        }
+    }
 
     #[test]
     fn contains_upper_detects_case() {
