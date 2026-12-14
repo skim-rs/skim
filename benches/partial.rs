@@ -8,9 +8,13 @@ use clap::Parser as _;
 use criterion::{BatchSize, Criterion, SamplingMode, Throughput, criterion_group, criterion_main};
 
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::prelude::CrosstermBackend;
+use ratatui::widgets::Widget;
 use skim::prelude::*;
-use skim::tui::{Size, Tui};
+use skim::theme::ColorTheme;
+use skim::tui::{App, Size, Tui};
 
 /// Small inline fixture — fast to load, good for latency benchmarks.
 const SMALL_ITEMS: &[&str] = &[
@@ -324,9 +328,65 @@ fn render_pending_batch(c: &mut Criterion) {
     }
 }
 
+fn interaction_latency(c: &mut Criterion) {
+    let mut group = c.benchmark_group("interaction_latency");
+    group
+        .sample_size(10)
+        .sampling_mode(SamplingMode::Flat)
+        .warm_up_time(Duration::from_millis(100))
+        .measurement_time(Duration::from_millis(100));
+    let opts = SkimOptionsBuilder::default()
+        .multiline(Some("|".to_owned()))
+        .build()
+        .unwrap();
+    let mut app = App::from_options(opts, Arc::new(ColorTheme::default()), String::new());
+    let item: Arc<dyn SkimItem> = Arc::new(String::from("one|two"));
+    let jump_items = 4_000;
+    app.item_pool.append(vec![Arc::clone(&item); jump_items]);
+    let wait = |app: &App, start: Instant| {
+        while !app.matcher_control.stopped() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_micros(100));
+        }
+    };
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buffer = Buffer::empty(area);
+    app.resize(area.width, area.height);
+    app.restart_matcher(true);
+    wait(&app, Instant::now());
+    (&mut app).render(area, &mut buffer);
+    assert_eq!(app.item_list.len(), jump_items);
+    group.bench_function("jump_to_last_4K_multiline", |b| {
+        b.iter(|| {
+            app.item_list.jump_to_first();
+            app.item_list.jump_to_last();
+            (&mut app).render(area, &mut buffer);
+        });
+        assert_eq!(app.item_list.selected().unwrap().index, jump_items - 1);
+    });
+    let n = 1_000_000;
+    app.item_pool.append(vec![item; n - jump_items]);
+    for (name, query) in [("restart_empty_1M", ""), ("restart_nonempty_1M", "z")] {
+        app.input.value = query.into();
+        group.bench_function(name, |b| {
+            b.iter_custom(|iters| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iters {
+                    let start = Instant::now();
+                    app.restart_matcher(true);
+                    elapsed += start.elapsed();
+                    wait(&app, start);
+                }
+                elapsed
+            });
+            assert_eq!(app.matcher_control.get_num_processed(), n);
+        });
+    }
+}
+
 criterion_group!(
     name = benches;
     config = Criterion::default().sample_size(100);
-    targets = criterion_benchmark, render_pending_batch
+    targets = criterion_benchmark, render_pending_batch, interaction_latency
 );
 criterion_main!(benches);
