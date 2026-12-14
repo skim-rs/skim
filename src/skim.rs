@@ -289,7 +289,7 @@ where
         if let Some(rc) = self.reader_control.as_mut() {
             rc.kill();
         }
-        let old = self.app.item_pool.clear();
+        let old = self.app.item_pool.clear_pages();
         // Keep the old display until replacement results arrive when requested.
         if self.app.options.no_clear_if_empty || self.app.options.no_clear_start {
             self.app.item_list.detach_from_pool(&self.app.item_pool, old);

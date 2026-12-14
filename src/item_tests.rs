@@ -184,6 +184,33 @@ fn item_pool_append_take_and_counters() {
 }
 
 #[test]
+fn item_pool_shares_complete_pages_and_keeps_old_partial_pages() {
+    let pool = ItemPool::new();
+    pool.append(vec![item("first"); ITEM_PAGE_SIZE + 1]);
+    let (indices, before) = pool.take_pages();
+    assert_eq!(indices, 0..ITEM_PAGE_SIZE + 1);
+    assert_eq!(before[1].len(), 1);
+
+    pool.append(vec![item("second")]);
+    let (indices, added) = pool.take_pages();
+    assert_eq!(indices, ITEM_PAGE_SIZE + 1..ITEM_PAGE_SIZE + 2);
+    assert_eq!(added[0][1].text(), "second");
+    assert_eq!(before[1].len(), 1);
+
+    pool.reset();
+    let (_, after) = pool.take_pages();
+    assert!(Arc::ptr_eq(&before[0], &after[0]));
+    assert!(!Arc::ptr_eq(&before[1], &after[1]));
+    assert!(Arc::ptr_eq(&added[0], &after[1]));
+    let old = pool.clear_pages();
+    pool.append(vec![item("new")]);
+    assert_eq!(old.len(), ITEM_PAGE_SIZE + 2);
+    assert_eq!(old.get(ITEM_PAGE_SIZE + 1).unwrap().text(), "second");
+    assert_eq!(old.iter().count(), old.len());
+    assert_eq!(pool.get(0).unwrap().text(), "new");
+}
+
+#[test]
 fn item_pool_reset_replays_items() {
     let pool = ItemPool::new();
     pool.append(vec![item("a"), item("b")]);

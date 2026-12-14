@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::engine::normalized::NormalizedEngineFactory;
 use crate::engine::split::SplitMatchEngineFactory;
-use crate::item::{ItemPool, MatchEntry, RankBuilder};
+use crate::item::{ITEM_PAGE_SIZE, ItemPage, ItemPool, MatchEntry, RankBuilder};
 use crate::prelude::{AndOrEngineFactory, ExactOrFuzzyEngineFactory, RegexEngineFactory};
-use crate::{CaseMatching, MatchEngine, MatchEngineFactory, SkimItem, SkimOptions};
+use crate::{CaseMatching, MatchEngine, MatchEngineFactory, SkimOptions};
 
 /// How a batch joins the previous results for the same query.
 #[derive(Clone, Copy)]
@@ -21,15 +21,6 @@ pub(crate) enum MergeStrategy {
 }
 
 type LatestMatches = Mutex<Option<(usize, Arc<Vec<MatchEntry>>)>>;
-
-fn input_index(tac: bool, start: usize, batch_len: usize, batch_index: usize) -> usize {
-    debug_assert!(batch_index < batch_len);
-    if tac {
-        start + batch_len - 1 - batch_index
-    } else {
-        start + batch_index
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 fn merge_worker_results(
@@ -383,14 +374,14 @@ impl Matcher {
         let rank_builder = self.rank_builder.clone();
         let latest = Arc::clone(&self.latest);
 
-        // Take items synchronously before spawning to avoid a race condition:
-        // if we took items inside the spawned closure, a subsequent restart_matcher()
-        // could call kill() + reset() before the old closure runs, causing the old
-        // closure to re-take items that should belong to the new matcher.
-        let start = item_pool.num_taken();
-        let items = item_pool.take();
-        let total = items.len();
-        trace!("matcher start, total: {total}");
+        // Capture the pages and their indices before another restart can reset the pool.
+        let (indices, mut pages) = item_pool.take_pages();
+        trace!("matcher start, total: {}", indices.len());
+        let reverse = tac && no_sort;
+        if reverse {
+            pages.reverse();
+        }
+        let page_count = pages.len();
 
         let pool = Arc::clone(item_pool);
 
@@ -401,13 +392,6 @@ impl Matcher {
         let pool_for_work = Arc::clone(thread_pool);
 
         std::thread::spawn(move || {
-            // Each worker keeps taking chunks from the shared queue until it is empty.
-            const CHUNK_SIZE: usize = 1 << 12;
-
-            // Share the batch with the workers. `Arc<Vec>`, not `Arc<[_]>`: that
-            // conversion would copy the whole batch.
-            let shared_items: Arc<Vec<Arc<dyn SkimItem>>> = Arc::new(items);
-
             // Clones for the process_chunk closure.
             let matcher_engine: Arc<dyn MatchEngine> = Arc::from(matcher_engine);
             let engine_for_merge = Arc::clone(&matcher_engine);
@@ -418,30 +402,39 @@ impl Matcher {
             thread_pool::parallel_work_queue(
                 &pool_for_work,
                 num_workers,
-                &shared_items,
-                CHUNK_SIZE,
+                &Arc::new(pages),
+                1,
                 no_sort,
                 // identity – seed value for each worker's local accumulator
                 Vec::<MatchEntry>::new,
                 // process_chunk – called for each chunk; returns a Vec of matches
-                move |chunk_start, chunk: &[Arc<dyn crate::SkimItem>]| {
+                move |job, pages: &[Arc<ItemPage>]| {
                     // Check interrupt before processing this chunk.
                     if interrupt_for_work.load(Ordering::Relaxed) {
                         return Vec::new();
                     }
 
+                    let page = if reverse { page_count - 1 - job } else { job };
+                    let page_start = (indices.start / ITEM_PAGE_SIZE + page) * ITEM_PAGE_SIZE;
+                    let start = indices.start.max(page_start);
+                    let items = &pages[0][start - page_start..];
                     let mut local_matches = Vec::new();
-                    for (i, item) in chunk.iter().enumerate() {
+                    let mut rank_item = |(i, item): (usize, &Arc<dyn crate::SkimItem>)| {
                         // Only rank here; the UI computes highlights for the displayed items.
                         if let Some(mut rank) = matcher_engine.match_rank(item.as_ref()) {
-                            let index = input_index(tac, start, total, chunk_start + i);
-                            rank.index = i32::try_from(index).expect("input index fits in i32");
+                            rank.index = i32::try_from(start + i).expect("input index fits in i32");
                             local_matches.push(MatchEntry::new(&rank, &rank_builder));
                         }
+                    };
+                    let indexed = items.iter().enumerate();
+                    if reverse {
+                        indexed.rev().for_each(&mut rank_item);
+                    } else {
+                        indexed.for_each(rank_item);
                     }
 
                     // Flush counters for this chunk so the UI sees progress.
-                    processed_for_work.fetch_add(chunk.len(), Ordering::Relaxed);
+                    processed_for_work.fetch_add(items.len(), Ordering::Relaxed);
                     if !local_matches.is_empty() {
                         matched_for_work.fetch_add(local_matches.len(), Ordering::Relaxed);
                     }
@@ -687,7 +680,11 @@ mod tests {
         use ratatui::layout::Rect;
         use std::time::{Duration, Instant};
 
-        let batches = [["ba", "skip", "a"], ["ab", "cdaef", "no"], ["abc", "xyza", "a"]];
+        use crate::SkimItem;
+
+        let mut first = vec!["skip"; ITEM_PAGE_SIZE - 3];
+        first.extend(["ba", "a"]);
+        let batches = [first.as_slice(), &["ab", "cdaef", "no"], &["abc", "xyza", "a"]];
         let run = |app: &mut App, force| {
             app.restart_matcher(force);
             let start = Instant::now();
@@ -774,15 +771,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn tac_input_index_spans_incremental_batches() {
-        let first: Vec<_> = (0..3).map(|index| input_index(true, 0, 3, index)).collect();
-        let second: Vec<_> = (0..2).map(|index| input_index(true, 3, 2, index)).collect();
-        assert_eq!(first, [2, 1, 0]);
-        assert_eq!(second, [4, 3]);
-        assert_eq!(input_index(false, 3, 2, 0), 3);
-        assert_eq!(input_index(false, 3, 2, 1), 4);
     }
 }

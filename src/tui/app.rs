@@ -866,7 +866,7 @@ impl App {
             }
             Event::ClearItems => {
                 // The old items stay displayed until the new results arrive.
-                let old = self.item_pool.clear();
+                let old = self.item_pool.clear_pages();
                 self.item_list.detach_from_pool(&self.item_pool, old);
                 self.restart_matcher(true);
             }

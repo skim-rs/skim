@@ -1,4 +1,13 @@
-# Breaking changes: pool-indexed match results
+# Breaking changes: shared item pages
+
+- `ItemPool::with_items()` passes an `&ItemPoolItems` instead of a slice. Use
+  `items.get(index)` for indexed access and `items.iter()` to iterate in input
+  order. Use `items.iter().cloned().collect::<Vec<_>>()` only if you need a
+  contiguous vector. The pool is still locked during the callback.
+- The unused `ItemPoolGuard` type is removed. `ItemPool::take()` and
+  `ItemPool::clear()` still return vectors in the same order as before.
+
+# Earlier breaking changes: pool-indexed match results
 
 - `MatchedItem` exposes `item`, `index: usize` and `score: i32`. This applies to
   `SkimOutput::selected_items` and `SkimOutput::current`. Use `item.index` and

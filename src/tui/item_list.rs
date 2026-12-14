@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 use regex::Regex;
 
-use crate::item::{ItemPool, MatchEntry, MatchedItem};
+use crate::item::{ItemPool, ItemPoolItems, MatchEntry, MatchedItem};
 use crate::options::feature_flag;
 use crate::theme::ColorTheme;
 use crate::tui::BorderType;
@@ -23,12 +23,12 @@ use crate::{MatchEngine, MatchRange, Selector, SkimItem, SkimOptions};
 
 enum ItemSource {
     Pool(Arc<ItemPool>),
-    Detached(Arc<Vec<Arc<dyn SkimItem>>>),
+    Detached(ItemPoolItems),
 }
 
 impl Default for ItemSource {
     fn default() -> Self {
-        Self::Detached(Arc::default())
+        Self::Detached(ItemPoolItems::default())
     }
 }
 
@@ -40,7 +40,7 @@ impl ItemSource {
         }
     }
 
-    fn with_items<R>(&self, f: impl FnOnce(&[Arc<dyn SkimItem>]) -> R) -> R {
+    fn with_items<R>(&self, f: impl FnOnce(&ItemPoolItems) -> R) -> R {
         match self {
             Self::Pool(pool) => pool.with_items(f),
             Self::Detached(items) => f(items),
@@ -195,9 +195,9 @@ impl ItemList {
     }
 
     /// Retain the old storage when the pool is cleared but the list stays visible.
-    pub(crate) fn detach_from_pool(&mut self, pool: &Arc<ItemPool>, old: Vec<Arc<dyn SkimItem>>) {
+    pub(crate) fn detach_from_pool(&mut self, pool: &Arc<ItemPool>, old: ItemPoolItems) {
         if matches!(&self.source, ItemSource::Pool(source) if Arc::ptr_eq(source, pool)) {
-            self.source = ItemSource::Detached(Arc::new(old));
+            self.source = ItemSource::Detached(old);
         }
     }
 

@@ -524,10 +524,10 @@ fn detach_keeps_old_items_after_pool_clear() {
             all,
             ..processed(Arc::clone(&pool), &[1, 0])
         });
-        il.detach_from_pool(&pool, pool.clear());
+        il.detach_from_pool(&pool, pool.clear_pages());
         pool.append(vec![Arc::new("new0".to_owned()), Arc::new("new1".to_owned())]);
         assert_eq!(texts(&il), ["item1", "item0"]);
-        il.detach_from_pool(&pool, pool.clear());
+        il.detach_from_pool(&pool, pool.clear_pages());
         assert_eq!(texts(&il), ["item1", "item0"]);
     }
 }
