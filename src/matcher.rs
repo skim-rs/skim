@@ -345,6 +345,33 @@ impl Matcher {
     ) -> MatcherControl {
         let matcher_engine = self.engine_factory.create_engine_with_case(query, self.case_matching);
         debug!("engine: {matcher_engine}");
+        if matches!(merge_strategy, MergeStrategy::Replace) {
+            self.clear_results();
+        }
+        if let Some(descending) = self.lists_pool(query, no_sort, tac) {
+            let indices = item_pool.take_indices();
+            merge_worker_results(
+                Vec::new(),
+                Some(AllItems {
+                    len: indices.end,
+                    descending,
+                }),
+                Arc::clone(item_pool),
+                Arc::from(matcher_engine),
+                no_sort,
+                &self.latest,
+                &processed_items,
+                merge_strategy,
+                generation,
+                &current_generation,
+                &needs_render,
+            );
+            let control = MatcherControl::default();
+            control.matched.store(indices.len(), Ordering::Relaxed);
+            control.processed.store(indices.len(), Ordering::Relaxed);
+            return control;
+        }
+
         let stopped = Arc::new(AtomicBool::new(false));
         let stopped_clone = stopped.clone();
         let interrupt = Arc::new(AtomicBool::new(false));
@@ -354,9 +381,6 @@ impl Matcher {
         let matched = Arc::new(AtomicUsize::new(0));
         let matched_clone = matched.clone();
         let rank_builder = self.rank_builder.clone();
-        if matches!(merge_strategy, MergeStrategy::Replace) {
-            self.clear_results();
-        }
         let latest = Arc::clone(&self.latest);
 
         // Take items synchronously before spawning to avoid a race condition:
@@ -368,11 +392,6 @@ impl Matcher {
         let total = items.len();
         trace!("matcher start, total: {total}");
 
-        let all_descending = self.lists_pool(query, no_sort, tac);
-        let all = all_descending.map(|descending| AllItems {
-            len: start + total,
-            descending,
-        });
         let pool = Arc::clone(item_pool);
 
         // The coordinator runs on a dedicated OS thread so it does not occupy
@@ -412,27 +431,19 @@ impl Matcher {
                     }
 
                     let mut local_matches = Vec::new();
-                    let chunk_matched = if all_descending.is_some() {
-                        chunk.len() // empty query: every item matches, only count them
-                    } else {
-                        for (i, item) in chunk.iter().enumerate() {
-                            // Only rank here; the UI computes highlights for the displayed items.
-                            if let Some(mut rank) = matcher_engine.match_rank(item.as_ref()) {
-                                let batch_index = chunk_start + i;
-                                // `take()` reverses each tac batch, so recover the
-                                // item's stable ordinal in the original input stream.
-                                let index = input_index(tac, start, total, batch_index);
-                                rank.index = i32::try_from(index).expect("input index fits in i32");
-                                local_matches.push(MatchEntry::new(&rank, &rank_builder));
-                            }
+                    for (i, item) in chunk.iter().enumerate() {
+                        // Only rank here; the UI computes highlights for the displayed items.
+                        if let Some(mut rank) = matcher_engine.match_rank(item.as_ref()) {
+                            let index = input_index(tac, start, total, chunk_start + i);
+                            rank.index = i32::try_from(index).expect("input index fits in i32");
+                            local_matches.push(MatchEntry::new(&rank, &rank_builder));
                         }
-                        local_matches.len()
-                    };
+                    }
 
                     // Flush counters for this chunk so the UI sees progress.
                     processed_for_work.fetch_add(chunk.len(), Ordering::Relaxed);
-                    if chunk_matched > 0 {
-                        matched_for_work.fetch_add(chunk_matched, Ordering::Relaxed);
+                    if !local_matches.is_empty() {
+                        matched_for_work.fetch_add(local_matches.len(), Ordering::Relaxed);
                     }
 
                     local_matches
@@ -464,7 +475,7 @@ impl Matcher {
 
                     merge_worker_results(
                         worker_results,
-                        all,
+                        None,
                         pool,
                         engine_for_merge,
                         no_sort,
@@ -624,6 +635,28 @@ mod tests {
             assert_eq!(*result.items, [entry(1), entry(2)]);
             assert!(Arc::ptr_eq(&result.items, &latest.into_inner().unwrap().unwrap().1));
             assert!(needs_render.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn empty_query_publishes_without_a_worker_run() {
+        use crate::theme::ColorTheme;
+        use crate::tui::App;
+
+        let options = SkimOptionsBuilder::default().no_sort(true).tac(true).build().unwrap();
+        let mut app = App::from_options(options, Arc::new(ColorTheme::default()), String::new());
+        for (i, text) in ["first", "second"].into_iter().enumerate() {
+            app.item_pool.append(vec![Arc::new(text.to_owned())]);
+            app.restart_matcher(i == 0);
+            assert!(app.matcher_control.stopped());
+            assert_eq!(app.matcher_control.get_num_processed(), 1);
+            assert_eq!(app.matcher_control.get_num_matched(), 1);
+            assert_eq!(app.item_pool.num_not_taken(), 0);
+            let processed = app.item_list.take_processed().unwrap();
+            assert!(processed.items.is_empty());
+            assert_eq!(processed.all.unwrap().len, i + 1);
+            app.item_list.apply_processed(processed);
+            assert_eq!(app.item_list.get(0).unwrap().text(), text);
         }
     }
 

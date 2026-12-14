@@ -484,6 +484,11 @@ impl ItemPool {
         new_len
     }
 
+    pub(crate) fn take_indices(&self) -> std::ops::Range<usize> {
+        let pool = self.pool.lock();
+        self.taken.swap(pool.len(), Ordering::SeqCst)..pool.len()
+    }
+
     /// Takes items from the pool, copying new items since last take and releasing lock immediately
     pub fn take(&self) -> Vec<Arc<dyn SkimItem>> {
         let guard = self.pool.lock();
