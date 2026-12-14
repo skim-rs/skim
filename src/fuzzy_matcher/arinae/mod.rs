@@ -41,7 +41,7 @@ use thread_local::ThreadLocal;
 use self::algo::{full_dp, range_dp};
 use self::atom::Atom;
 use self::banding::{BandingInfo, compute_banding};
-use self::constants::{CAMEL_CASE_BONUS, START_OF_STRING_BONUS};
+use self::constants::{CAMEL_CASE_BONUS, MATCH_BONUS, START_OF_STRING_BONUS};
 use self::prefilter::cheap_typo_prefilter;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use self::wavefront::{WaveBufs, wavefront_range_dp};
@@ -52,6 +52,10 @@ use crate::fuzzy_matcher::{FuzzyMatcher, MatchIndices, ScoreType};
 
 type Score = i16;
 
+fn positional_bonus<C: Atom>(prev: C, cur: C) -> Score {
+    prev.separator_bonus() + CAMEL_CASE_BONUS * Score::from(prev.is_lowercase() && !cur.is_lowercase())
+}
+
 fn precompute_bonuses<C: Atom>(cho: &[C], buf: &mut Vec<Score>) {
     // Reset length (O(1), no deallocation) then fill with fresh values.
     buf.clear();
@@ -61,11 +65,7 @@ fn precompute_bonuses<C: Atom>(cho: &[C], buf: &mut Vec<Score>) {
     //     bonus depends on the separator — see SEPARATOR_TABLE in constants.rs),
     //   - CAMEL_CASE_BONUS when transitioning from lowercase to non-lowercase.
     // Using a safe iterator lets the compiler auto-vectorise the loop.
-    let bonus_iter = std::iter::once(START_OF_STRING_BONUS).chain(cho.windows(2).map(|w| {
-        let prev = w[0];
-        let cur = w[1];
-        prev.separator_bonus() + CAMEL_CASE_BONUS * Score::from(prev.is_lowercase() && !cur.is_lowercase())
-    }));
+    let bonus_iter = std::iter::once(START_OF_STRING_BONUS).chain(cho.windows(2).map(|w| positional_bonus(w[0], w[1])));
     buf.extend(bonus_iter);
 }
 
@@ -206,6 +206,26 @@ impl ArinaeMatcher {
         self.dispatch_dp(cho_buf, pat_buf, &bonus_buf, respect_case, compute_indices, &banding)
     }
 
+    fn single_ascii_range(&self, choice: &[u8], needle: u8, respect_case: bool) -> Option<(ScoreType, usize, usize)> {
+        // The first DP row has no diagonal predecessor, so only the positional bonus can improve the score.
+        let mut best = 0;
+        let mut pos = 0;
+        for (i, &c) in choice.iter().enumerate() {
+            if Atom::eq(needle, c, respect_case) {
+                let bonus = if i == 0 {
+                    START_OF_STRING_BONUS
+                } else {
+                    positional_bonus(choice[i - 1], c)
+                };
+                let score = MATCH_BONUS + 2 * bonus;
+                if score > best || (self.use_last_match && score == best) {
+                    (best, pos) = (score, i);
+                }
+            }
+        }
+        (best > 0).then_some((ScoreType::from(best), pos, pos))
+    }
+
     /// Run the DP and return `(score, begin, end)` without collecting all indices.
     ///
     /// Same result as `fuzzy_indices` + first/last index, but faster: the SIMD
@@ -322,10 +342,16 @@ impl ArinaeMatcher {
 
 impl FuzzyMatcher for ArinaeMatcher {
     fn fuzzy_match(&self, choice: &str, pattern: &str) -> Option<ScoreType> {
-        self.run_range(choice, pattern).map(|x| x.0)
+        self.fuzzy_match_range(choice, pattern).map(|x| x.0)
     }
 
     fn fuzzy_match_range(&self, choice: &str, pattern: &str) -> Option<(ScoreType, usize, usize)> {
+        if let [needle] = pattern.as_bytes()
+            && !self.allow_typos
+            && choice.is_ascii()
+        {
+            return self.single_ascii_range(choice.as_bytes(), *needle, self.respect_case(pattern.as_bytes()));
+        }
         self.run_range(choice, pattern)
     }
 
