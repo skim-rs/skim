@@ -222,6 +222,27 @@ fn render_list(il: &mut ItemList, w: u16, h: u16) {
     il.render(area, &mut buf);
 }
 
+#[test]
+fn jump_to_last_fits_the_viewport() {
+    let mut il = ItemList::from_texts(&["first", "a|b|c", "d|e", "last"]);
+    il.jump_to_last();
+    render_list(&mut il, 20, 4);
+    assert_eq!((il.offset, il.sub_offset), (0, 0));
+    render_list(&mut il, 20, 3);
+    assert_eq!((il.offset, il.sub_offset), (1, 0));
+
+    il.multiline = Some("|".into());
+    render_list(&mut il, 20, 4);
+    assert_eq!((il.offset, il.sub_offset), (1, 2));
+    render_list(&mut il, 20, 3);
+    assert_eq!((il.offset, il.sub_offset), (2, 0));
+    render_list(&mut il, 20, 1);
+    assert_eq!((il.offset, il.sub_offset), (3, 0));
+    il.current = 1;
+    render_list(&mut il, 20, 1);
+    assert_eq!((il.offset, il.sub_offset), (1, 0));
+}
+
 fn processed(pool: Arc<ItemPool>, indices: &[i32]) -> ProcessedItems {
     ProcessedItems {
         items: Arc::new(indices.iter().map(|&index| entry(index, 0)).collect()),

@@ -527,41 +527,32 @@ impl ItemList {
         }
     }
 
-    /// How many terminal rows are consumed by items `[from, from + count)`.
-    fn rows_for_range(&self, from: usize, count: usize) -> usize {
-        (from..from + count).map(|i| self.item_row_count(i)).sum()
-    }
-
-    /// How many rows are consumed by items `[offset..=current]`, with `sub_offset`
-    /// leading sub-lines of `items[offset]` already scrolled off.
-    fn rows_visible(&self, offset: usize, sub_offset: usize, current: usize) -> usize {
-        if offset > current {
-            return 0;
+    /// Moves the top of the viewport down only as far as necessary.
+    fn advance_to_fit(&self, available_rows: usize) -> (usize, usize) {
+        if self.current == self.offset {
+            return (self.offset, self.sub_offset);
         }
-        let top_rows = self.item_row_count(offset).saturating_sub(sub_offset);
-        if offset == current {
-            return top_rows;
+        if self.multiline.is_none() {
+            return (
+                self.offset
+                    .max(self.current.saturating_sub(available_rows.saturating_sub(1))),
+                0,
+            );
         }
-        top_rows + self.rows_for_range(offset + 1, current - offset)
-    }
 
-    /// Advance `(offset, sub_offset)` one row at a time until `current` fits
-    /// within `available_rows`.  Returns the new `(offset, sub_offset)`.
-    fn advance_to_fit(&self, current: usize, available_rows: usize) -> (usize, usize) {
-        let mut offset = self.offset;
-        let mut sub_offset = self.sub_offset;
-        while offset < current && self.rows_visible(offset, sub_offset, current) > available_rows {
-            let top_rows = self.item_row_count(offset);
-            if sub_offset + 1 < top_rows {
-                // Still more sub-lines in the top item: scroll one sub-line off.
-                sub_offset += 1;
-            } else {
-                // Entire top item scrolled off: move to next item.
-                offset += 1;
-                sub_offset = 0;
+        // Count backwards so even a long jump inspects only the rows that can fit.
+        let mut offset = self.current;
+        let mut rows = available_rows.saturating_sub(self.item_row_count(offset));
+        while offset > self.offset && rows > 0 {
+            offset -= 1;
+            let height = self.item_row_count(offset);
+            let skipped = if offset == self.offset { self.sub_offset } else { 0 };
+            if height.saturating_sub(skipped) >= rows || offset == self.offset {
+                return (offset, skipped.max(height.saturating_sub(rows)));
             }
+            rows -= height;
         }
-        (offset, sub_offset)
+        (offset, 0)
     }
 }
 
@@ -709,9 +700,8 @@ impl SkimWidget for ItemList {
             // Cursor moved above the top item: snap to it with no sub-line offset.
             this.offset = this.current;
             this.sub_offset = 0;
-        } else if this.rows_visible(this.offset, this.sub_offset, this.current) > available_rows {
-            // Current item is below the visible window: advance one row at a time.
-            (this.offset, this.sub_offset) = this.advance_to_fit(this.current, available_rows);
+        } else {
+            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
         }
         let initial_current = this.selected();
 
