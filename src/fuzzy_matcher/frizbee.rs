@@ -35,6 +35,7 @@ impl FrizbeeMatcher {
     #[must_use]
     pub fn max_typos(mut self, typos: Option<usize>) -> Self {
         self.config.max_typos = Some(typos.map_or(0, |x| u16::try_from(x).unwrap_or(u16::MAX)));
+        self.prepared = None;
         self
     }
 
@@ -42,6 +43,7 @@ impl FrizbeeMatcher {
     #[must_use]
     pub fn case(mut self, case: CaseMatching) -> Self {
         self.config.casing = case.into();
+        self.prepared = None;
         self
     }
 
@@ -83,6 +85,8 @@ fn char_indices(choice: &str, bytes: impl Iterator<Item = usize>) -> MatchIndice
 impl FuzzyMatcher for FrizbeeMatcher {
     fn prepare(mut self, needle: &str) -> Self {
         self.prepared = Some((needle.to_string(), Matcher::new(needle, &self.config)));
+        // The thread-local copies belong to the previous needle.
+        self.local = ThreadLocal::new();
         self
     }
 
@@ -239,5 +243,14 @@ mod tests {
         let ignore = FrizbeeMatcher::default().case(CaseMatching::Ignore);
         assert!(ignore.fuzzy_match("foobar", "FOO").is_some());
         assert!(respect.fuzzy_match("foobar", "FOO").is_none());
+    }
+
+    /// Re-preparing must not reuse this thread's matcher for the old needle.
+    #[test]
+    fn prepare_resets_thread_local_matchers() {
+        let m = FrizbeeMatcher::default().prepare("foo");
+        assert!(m.fuzzy_match("foobar", "foo").is_some());
+        let m = m.prepare("zzz");
+        assert!(m.fuzzy_match("foobar", "zzz").is_none());
     }
 }

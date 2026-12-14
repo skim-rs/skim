@@ -2540,3 +2540,13 @@ fn run_preview_command_with_position_neg_and_percent() {
     assert_eq!(app.preview.scroll_x, 74);
     app.preview.kill();
 }
+
+#[test]
+fn focus_event_tracks_custom_item_identity() {
+    let mut app = app_with_items(&["a"]);
+    assert!(app.take_focus_event().is_some());
+    assert!(app.take_focus_event().is_none());
+    // A reload can bring a different custom item with the same text and index.
+    app.last_focused = Some(MatchedItem::new(Arc::new("a".to_string()), 0, 0));
+    assert!(app.take_focus_event().is_some());
+}

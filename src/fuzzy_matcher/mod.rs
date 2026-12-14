@@ -24,6 +24,7 @@ pub(crate) type MatchIndices = Vec<IndexType>;
 pub trait FuzzyMatcher: Send + Sync {
     /// Does the work on `needle` that is shared by all haystacks, once.
     /// Later calls with the same pattern reuse it; other patterns still work.
+    /// A config setter called after `prepare` discards it.
     /// Default: no-op.
     #[must_use]
     fn prepare(self, _needle: &str) -> Self
@@ -144,6 +145,43 @@ mod tests {
                     .max_typos(typos)
             };
             check("frizbee", make);
+        }
+    }
+
+    /// A case setter called after `prepare` must apply to the prepared needle.
+    #[test]
+    fn setter_after_prepare_applies() {
+        use crate::fuzzy_matcher::clangd::ClangdMatcher;
+        use crate::fuzzy_matcher::fzy::FzyMatcher;
+        use crate::fuzzy_matcher::skim::SkimMatcherV2;
+
+        assert!(
+            ClangdMatcher::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        assert!(
+            FzyMatcher::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        assert!(
+            SkimMatcherV2::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        #[cfg(feature = "frizbee")]
+        {
+            let m = frizbee::FrizbeeMatcher::default()
+                .case(CaseMatching::Ignore)
+                .prepare("a");
+            assert!(m.case(CaseMatching::Respect).fuzzy_indices("A", "a").is_none());
         }
     }
 

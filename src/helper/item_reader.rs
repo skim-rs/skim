@@ -312,17 +312,18 @@ impl SkimItemReader {
             }
         });
 
-        // A zero-capacity channel used as a completion signal: the forwarder
-        // drops its sender when it exits, closing the channel. The
-        // killer thread waits on either this signal (natural EOF) or on the
+        // Completion signal: the forwarder sends one message if the consumer
+        // went away (cancellation), then drops its sender, closing the channel
+        // (natural EOF). The killer thread waits on this signal or on the
         // external interrupt (early termination request).
-        let (tx_pipeline_done, rx_pipeline_done) = kanal::bounded::<()>(0);
+        let (tx_pipeline_done, rx_pipeline_done) = kanal::bounded::<()>(1);
 
         thread::spawn(move || {
             while let Ok(reply) = rx_ordered.recv() {
                 if let Ok(batch) = reply.recv()
                     && tx_item.send(batch).is_err()
                 {
+                    let _ = tx_pipeline_done.send(());
                     break;
                 }
             }
@@ -355,7 +356,14 @@ impl SkimItemReader {
                 }
                 // The forwarder closed the channel after draining the pipeline.
                 match rx_pipeline_done.recv_timeout(std::time::Duration::from_millis(1)) {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        // Downstream cancelled: the child may still run, so kill it before reaping.
+                        if let Some(mut c) = child {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                        }
+                        break;
+                    }
                     Err(kanal::ReceiveErrorTimeout::Closed | kanal::ReceiveErrorTimeout::SendClosed) => {
                         // Natural EOF: child already exited; just reap if present.
                         if let Some(mut c) = child {

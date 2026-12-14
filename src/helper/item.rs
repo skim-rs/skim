@@ -135,6 +135,11 @@ pub struct DefaultSkimItemMetadata {
 }
 
 impl DefaultSkimItem {
+    /// Whether this is a plain row of a packed page; its text and index identify it fully.
+    pub(crate) fn is_pooled(&self) -> bool {
+        matches!(self.text, ItemText::Pooled(..))
+    }
+
     /// Create a new `DefaultSkimItem` from text
     #[must_use]
     pub fn new(

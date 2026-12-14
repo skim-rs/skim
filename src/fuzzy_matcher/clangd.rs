@@ -64,6 +64,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn ignore_case(mut self) -> Self {
         self.case = CaseMatching::Ignore;
+        self.prepared = None;
         self
     }
 
@@ -71,6 +72,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn smart_case(mut self) -> Self {
         self.case = CaseMatching::Smart;
+        self.prepared = None;
         self
     }
 
@@ -78,6 +80,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn respect_case(mut self) -> Self {
         self.case = CaseMatching::Respect;
+        self.prepared = None;
         self
     }
 
