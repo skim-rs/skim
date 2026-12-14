@@ -388,7 +388,7 @@ impl Matcher {
         // The coordinator runs on a dedicated OS thread so it does not occupy
         // a pool slot while waiting for workers.  All pool threads are
         // therefore available for the parallel matching work.
-        let num_workers = thread_pool.num_threads();
+        let num_workers = thread_pool.num_threads().min(page_count);
         let pool_for_work = Arc::clone(thread_pool);
 
         std::thread::spawn(move || {
@@ -396,6 +396,7 @@ impl Matcher {
             let matcher_engine: Arc<dyn MatchEngine> = Arc::from(matcher_engine);
             let engine_for_merge = Arc::clone(&matcher_engine);
             let interrupt_for_work = Arc::clone(&interrupt);
+            let interrupt_for_sort = Arc::clone(&interrupt);
             let processed_for_work = Arc::clone(&processed);
             let matched_for_work = Arc::clone(&matched);
 
@@ -409,32 +410,33 @@ impl Matcher {
                 Vec::<MatchEntry>::new,
                 // process_chunk – called for each chunk; returns a Vec of matches
                 move |job, pages: &[Arc<ItemPage>]| {
-                    // Check interrupt before processing this chunk.
-                    if interrupt_for_work.load(Ordering::Relaxed) {
-                        return Vec::new();
-                    }
-
                     let page = if reverse { page_count - 1 - job } else { job };
                     let page_start = (indices.start / ITEM_PAGE_SIZE + page) * ITEM_PAGE_SIZE;
                     let start = indices.start.max(page_start);
                     let items = &pages[0][start - page_start..];
                     let mut local_matches = Vec::new();
-                    let mut rank_item = |(i, item): (usize, &Arc<dyn crate::SkimItem>)| {
+                    let mut processed = 0usize;
+                    let rank_item = |(i, item): (usize, &Arc<dyn crate::SkimItem>)| {
+                        if processed.is_multiple_of(64) && interrupt_for_work.load(Ordering::Relaxed) {
+                            return None;
+                        }
+                        processed += 1;
                         // Only rank here; the UI computes highlights for the displayed items.
                         if let Some(mut rank) = matcher_engine.match_rank(item.as_ref()) {
                             rank.index = i32::try_from(start + i).expect("input index fits in i32");
                             local_matches.push(MatchEntry::new(&rank, &rank_builder));
                         }
+                        Some(())
                     };
-                    let indexed = items.iter().enumerate();
-                    if reverse {
-                        indexed.rev().for_each(&mut rank_item);
+                    let mut indexed = items.iter().enumerate();
+                    let _ = if reverse {
+                        indexed.rev().try_for_each(rank_item)
                     } else {
-                        indexed.for_each(rank_item);
-                    }
+                        indexed.try_for_each(rank_item)
+                    };
 
                     // Flush counters for this chunk so the UI sees progress.
-                    processed_for_work.fetch_add(items.len(), Ordering::Relaxed);
+                    processed_for_work.fetch_add(processed, Ordering::Relaxed);
                     if !local_matches.is_empty() {
                         matched_for_work.fetch_add(local_matches.len(), Ordering::Relaxed);
                     }
@@ -460,7 +462,11 @@ impl Matcher {
                 // chunk order), so driftsort's run-detection overhead is pure
                 // cost.  The final merge uses sort() so that driftsort can
                 // exploit the k sorted runs produced by the workers.
-                |acc: &mut Vec<MatchEntry>| acc.sort_unstable(),
+                move |acc: &mut Vec<MatchEntry>| {
+                    if !interrupt_for_sort.load(Ordering::Relaxed) {
+                        acc.sort_unstable();
+                    }
+                },
                 |worker_results: Vec<Vec<MatchEntry>>| {
                     if interrupt.load(Ordering::SeqCst) {
                         return;
@@ -647,6 +653,50 @@ mod tests {
             assert!(Arc::ptr_eq(&result.items, &latest.into_inner().unwrap().unwrap().1));
             assert!(needs_render.load(Ordering::Relaxed));
         }
+    }
+
+    #[test]
+    fn cancelled_matcher_stops_inside_a_page_without_publishing() {
+        use crate::SkimItem;
+        use crate::theme::ColorTheme;
+        use crate::tui::App;
+        use std::borrow::Cow;
+        use std::time::{Duration, Instant};
+
+        struct BlockingItem {
+            began: kanal::Sender<()>,
+            resume: kanal::Receiver<()>,
+        }
+        impl SkimItem for BlockingItem {
+            fn text(&self) -> Cow<'_, str> {
+                self.began.send(()).unwrap();
+                self.resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                Cow::Borrowed("ax")
+            }
+        }
+
+        let (began, wait_began) = kanal::bounded(1);
+        let (resume, wait_resume) = kanal::bounded(1);
+        let options = SkimOptionsBuilder::default().query("x").build().unwrap();
+        let mut app = App::from_options(options, Arc::new(ColorTheme::default()), String::new());
+        let item: Arc<dyn SkimItem> = Arc::new("ax".to_owned());
+        let mut items = vec![item; ITEM_PAGE_SIZE];
+        items[0] = Arc::new(BlockingItem {
+            began,
+            resume: wait_resume,
+        });
+        app.item_pool.append(items);
+        app.restart_matcher(true);
+        wait_began.recv_timeout(Duration::from_secs(5)).unwrap();
+        app.matcher_control.kill();
+        resume.send(()).unwrap();
+        let start = Instant::now();
+        while !app.matcher_control.stopped() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert_eq!(app.matcher_control.get_num_processed(), 64);
+        assert!(app.item_list.take_processed().is_none());
     }
 
     #[test]
