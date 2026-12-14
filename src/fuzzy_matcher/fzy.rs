@@ -40,7 +40,7 @@ use std::cell::RefCell;
 
 use thread_local::ThreadLocal;
 
-use crate::fuzzy_matcher::util::{char_equal, cheap_matches};
+use crate::fuzzy_matcher::util::{PreparedNeedle, char_equal, cheap_matches};
 use crate::fuzzy_matcher::{FuzzyMatcher, IndexType, MatchIndices, ScoreType};
 
 // ---------------------------------------------------------------------------
@@ -722,6 +722,7 @@ pub struct FzyMatcher {
     max_typos: Option<usize>,
     c_cache: ThreadLocal<RefCell<Vec<char>>>,
     p_cache: ThreadLocal<RefCell<Vec<char>>>,
+    prepared: Option<PreparedNeedle>,
     lc_cache: ThreadLocal<RefCell<Vec<char>>>,
     lp_cache: ThreadLocal<RefCell<Vec<char>>>,
     typo_bufs: ThreadLocal<RefCell<TypoDpBuffers>>,
@@ -735,6 +736,7 @@ impl Default for FzyMatcher {
             max_typos: None,
             c_cache: ThreadLocal::new(),
             p_cache: ThreadLocal::new(),
+            prepared: None,
             lc_cache: ThreadLocal::new(),
             lp_cache: ThreadLocal::new(),
             typo_bufs: ThreadLocal::new(),
@@ -795,29 +797,34 @@ impl FzyMatcher {
 }
 
 impl FuzzyMatcher for FzyMatcher {
-    fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
-        let case_sensitive = self.is_case_sensitive(pattern);
+    fn prepare(mut self, needle: &str) -> Self {
+        self.prepared = Some(PreparedNeedle::new(needle, self.is_case_sensitive(needle)));
+        self
+    }
 
+    fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
         let mut choice_chars = self.c_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        let mut pattern_chars = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
+        let mut pattern_buf = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
 
         choice_chars.clear();
         choice_chars.extend(choice.chars());
-        pattern_chars.clear();
-        pattern_chars.extend(pattern.chars());
+        let (pattern_chars, case_sensitive) =
+            PreparedNeedle::resolve(self.prepared.as_ref(), pattern, &mut pattern_buf, |p| {
+                self.is_case_sensitive(p)
+            });
 
         match self.max_typos {
             None => {
-                cheap_matches(&choice_chars, &pattern_chars, case_sensitive)?;
+                cheap_matches(&choice_chars, pattern_chars, case_sensitive)?;
                 let mut positions = Vec::with_capacity(pattern_chars.len());
-                let s = fzy_score(&pattern_chars, &choice_chars, case_sensitive, Some(&mut positions))?;
+                let s = fzy_score(pattern_chars, &choice_chars, case_sensitive, Some(&mut positions))?;
                 Some((internal_to_skim_score(s), MatchIndices::from(positions)))
             }
             Some(max_t) => {
                 // Fast path: try exact subsequence match first
-                if cheap_matches(&choice_chars, &pattern_chars, case_sensitive).is_some() {
+                if cheap_matches(&choice_chars, pattern_chars, case_sensitive).is_some() {
                     let mut positions = Vec::with_capacity(pattern_chars.len());
-                    if let Some(s) = fzy_score(&pattern_chars, &choice_chars, case_sensitive, Some(&mut positions)) {
+                    if let Some(s) = fzy_score(pattern_chars, &choice_chars, case_sensitive, Some(&mut positions)) {
                         return Some((internal_to_skim_score(s), MatchIndices::from(positions)));
                     }
                 }
@@ -839,7 +846,7 @@ impl FuzzyMatcher for FzyMatcher {
                 lower_pattern.clear();
                 lower_pattern.extend(pattern_chars.iter().map(char::to_ascii_lowercase));
 
-                if !can_match_with_typos(&choice_chars, &pattern_chars, &lower_pattern, case_sensitive, max_t) {
+                if !can_match_with_typos(&choice_chars, pattern_chars, &lower_pattern, case_sensitive, max_t) {
                     return None;
                 }
 
@@ -855,7 +862,7 @@ impl FuzzyMatcher for FzyMatcher {
                     .borrow_mut();
                 let mut positions = Vec::with_capacity(n);
                 let s = fzy_score_typos_full(
-                    &pattern_chars,
+                    pattern_chars,
                     &choice_chars,
                     &lower_pattern,
                     &lower_choice,
@@ -881,26 +888,26 @@ impl FuzzyMatcher for FzyMatcher {
     }
 
     fn fuzzy_match(&self, choice: &str, pattern: &str) -> Option<ScoreType> {
-        let case_sensitive = self.is_case_sensitive(pattern);
-
         let mut choice_chars = self.c_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        let mut pattern_chars = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
+        let mut pattern_buf = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
 
         choice_chars.clear();
         choice_chars.extend(choice.chars());
-        pattern_chars.clear();
-        pattern_chars.extend(pattern.chars());
+        let (pattern_chars, case_sensitive) =
+            PreparedNeedle::resolve(self.prepared.as_ref(), pattern, &mut pattern_buf, |p| {
+                self.is_case_sensitive(p)
+            });
 
         match self.max_typos {
             None => {
-                cheap_matches(&choice_chars, &pattern_chars, case_sensitive)?;
-                let s = fzy_score(&pattern_chars, &choice_chars, case_sensitive, None)?;
+                cheap_matches(&choice_chars, pattern_chars, case_sensitive)?;
+                let s = fzy_score(pattern_chars, &choice_chars, case_sensitive, None)?;
                 Some(internal_to_skim_score(s))
             }
             Some(max_t) => {
                 // Fast path: try exact subsequence match first
-                if cheap_matches(&choice_chars, &pattern_chars, case_sensitive).is_some()
-                    && let Some(s) = fzy_score(&pattern_chars, &choice_chars, case_sensitive, None)
+                if cheap_matches(&choice_chars, pattern_chars, case_sensitive).is_some()
+                    && let Some(s) = fzy_score(pattern_chars, &choice_chars, case_sensitive, None)
                 {
                     return Some(internal_to_skim_score(s));
                 }
@@ -922,7 +929,7 @@ impl FuzzyMatcher for FzyMatcher {
                 lower_pattern.clear();
                 lower_pattern.extend(pattern_chars.iter().map(char::to_ascii_lowercase));
 
-                if !can_match_with_typos(&choice_chars, &pattern_chars, &lower_pattern, case_sensitive, max_t) {
+                if !can_match_with_typos(&choice_chars, pattern_chars, &lower_pattern, case_sensitive, max_t) {
                     return None;
                 }
 
@@ -937,7 +944,7 @@ impl FuzzyMatcher for FzyMatcher {
                     .get_or(|| RefCell::new(TypoDpBuffers::default()))
                     .borrow_mut();
                 let s = fzy_score_typos_rolling(
-                    &pattern_chars,
+                    pattern_chars,
                     &choice_chars,
                     &lower_pattern,
                     &lower_choice,

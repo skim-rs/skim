@@ -2,20 +2,20 @@
 use std::cell::RefCell;
 
 use frizbee::{Config, Matcher};
+use thread_local::ThreadLocal;
 
 use crate::CaseMatching;
 use crate::fuzzy_matcher::{FuzzyMatcher, MatchIndices, ScoreType};
-
-thread_local! {
-    /// One reusable frizbee Matcher per thread, with the pattern it was built for
-    static LOCAL_MATCHER: RefCell<Option<(Matcher, String)>> = const { RefCell::new(None) };
-}
 
 /// Matcher using frizbee,
 /// the same one that `blink.cmp` uses in neovim
 /// credits to @saghen
 pub struct FrizbeeMatcher {
     config: Config,
+    /// The needle given to `prepare` and its frizbee matcher.
+    prepared: Option<(String, Matcher)>,
+    /// One copy of the prepared matcher per thread: matching needs `&mut`.
+    local: ThreadLocal<RefCell<Matcher>>,
 }
 impl Default for FrizbeeMatcher {
     fn default() -> Self {
@@ -24,6 +24,8 @@ impl Default for FrizbeeMatcher {
                 casing: CaseMatching::Respect.into(),
                 ..Config::default()
             },
+            prepared: None,
+            local: ThreadLocal::new(),
         }
     }
 }
@@ -43,24 +45,16 @@ impl FrizbeeMatcher {
         self
     }
 
-    /// Run `f` with a thread-local matcher configured with this matcher's config
-    /// and the given needle.
+    /// Run `f` with a matcher for this config and `pattern`.
     fn with_matcher<R>(&self, pattern: &str, f: impl FnOnce(&mut Matcher) -> R) -> R {
-        LOCAL_MATCHER.with(|cell| {
-            let mut slot = cell.borrow_mut();
-
-            let (matcher, last_pattern) = slot.get_or_insert_with(|| (Matcher::new("", &self.config), String::new()));
-            // `set_config` clones and `set_pattern` allocates on every call: skip
-            // them when nothing changed (the same query is matched on every item).
-            if matcher.config() != &self.config {
-                matcher.set_config(self.config.clone());
+        match &self.prepared {
+            Some((needle, matcher)) if needle == pattern => {
+                f(&mut self.local.get_or(|| RefCell::new(matcher.clone())).borrow_mut())
             }
-            if last_pattern != pattern {
-                matcher.set_pattern(pattern);
-                pattern.clone_into(last_pattern);
-            }
-            f(matcher)
-        })
+            // shortcut: a pattern that was not prepared builds a new matcher on each call,
+            // call `prepare` first when matching many items.
+            _ => f(&mut Matcher::new(pattern, &self.config)),
+        }
     }
 }
 
@@ -87,6 +81,11 @@ fn char_indices(choice: &str, bytes: impl Iterator<Item = usize>) -> MatchIndice
 }
 
 impl FuzzyMatcher for FrizbeeMatcher {
+    fn prepare(mut self, needle: &str) -> Self {
+        self.prepared = Some((needle.to_string(), Matcher::new(needle, &self.config)));
+        self
+    }
+
     fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
         self.with_matcher(pattern, |m| {
             m.match_one_indices(choice, 0).map(|hit| {
@@ -230,10 +229,10 @@ mod tests {
         assert_eq!(m.fuzzy_match_range("héllo", "lo").map(|(_, b, e)| (b, e)), Some((3, 4)));
     }
 
-    /// The thread-local matcher is reused: a new pattern or config must apply.
+    /// A prepared matcher must still apply a different pattern or config.
     #[test]
     fn cached_matcher_follows_pattern_and_config_changes() {
-        let respect = FrizbeeMatcher::default().case(CaseMatching::Respect);
+        let respect = FrizbeeMatcher::default().case(CaseMatching::Respect).prepare("foo");
         assert!(respect.fuzzy_match("foobar", "foo").is_some());
         assert!(respect.fuzzy_match("foobar", "zzz").is_none());
         assert!(respect.fuzzy_match("foobar", "FOO").is_none());

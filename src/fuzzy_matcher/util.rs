@@ -112,6 +112,45 @@ pub fn char_role(prev: char, cur: char) -> CharRole {
     }
 }
 
+/// Needle data that `FuzzyMatcher::prepare` computes once for all haystacks.
+#[derive(Debug)]
+pub struct PreparedNeedle {
+    needle: String,
+    chars: Vec<char>,
+    pub case_sensitive: bool,
+}
+
+impl PreparedNeedle {
+    pub fn new(needle: &str, case_sensitive: bool) -> Self {
+        Self {
+            needle: needle.to_string(),
+            chars: needle.chars().collect(),
+            case_sensitive,
+        }
+    }
+
+    /// Returns `prepared` if `pattern` is its needle.
+    pub fn matching<'a>(prepared: Option<&'a Self>, pattern: &str) -> Option<&'a Self> {
+        prepared.filter(|p| p.needle == pattern)
+    }
+
+    /// Returns the chars and case sensitivity of `pattern`: the prepared ones when
+    /// `pattern` is the prepared needle, else computed into `buf`.
+    pub fn resolve<'a>(
+        prepared: Option<&'a Self>,
+        pattern: &str,
+        buf: &'a mut Vec<char>,
+        case_sensitive: impl FnOnce(&str) -> bool,
+    ) -> (&'a [char], bool) {
+        if let Some(p) = Self::matching(prepared, pattern) {
+            return (&p.chars, p.case_sensitive);
+        }
+        buf.clear();
+        buf.extend(pattern.chars());
+        (buf, case_sensitive(pattern))
+    }
+}
+
 #[allow(dead_code)]
 pub fn assert_order(matcher: &dyn FuzzyMatcher, pattern: &str, choices: &[&'static str]) {
     let result = filter_and_sort(matcher, pattern, choices);

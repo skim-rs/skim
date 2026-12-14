@@ -688,13 +688,13 @@ mod kernel {
     fn match_slices_empty_pattern_is_trivial_match() {
         let m = ArinaeMatcher::default();
         // Empty pattern → score 0 with no indices, regardless of the choice.
-        assert_eq!(m.match_slices(b"abc", b"", true), Some((0, vec![])));
+        assert_eq!(m.match_slices(b"abc", b"", false, true), Some((0, vec![])));
     }
 
     #[test]
     fn match_slices_empty_choice_never_matches() {
         let m = ArinaeMatcher::default();
-        assert_eq!(m.match_slices(b"", b"abc", true), None);
+        assert_eq!(m.match_slices(b"", b"abc", false, true), None);
     }
 
     // ----- helpers guards -----
