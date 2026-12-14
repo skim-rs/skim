@@ -2,6 +2,9 @@
 
 //! Microbenchmark that isolates the fuzzy matcher DP from all other overhead
 //! (I/O, threading, sorting).
+//!
+//! Matchers are prepared for the needle, like in skim. The `_unprepared`
+//! benches skip `FuzzyMatcher::prepare` to measure what it saves.
 
 use std::fs;
 
@@ -14,137 +17,73 @@ use skim::fuzzy_matcher::arinae::ArinaeMatcher;
 use skim::fuzzy_matcher::frizbee::FrizbeeMatcher;
 use skim::prelude::SkimMatcherV2;
 
+const NEEDLE: &str = "test";
+
 fn load_lines() -> Vec<String> {
     let data = fs::read_to_string("benches/fixtures/100K.txt").expect("100K.txt missing");
     data.lines().map(|l| l.to_string()).collect()
 }
 
+/// Counts the lines for which `matches` succeeds.
+fn bench<M: FuzzyMatcher>(c: &mut Criterion, lines: &[String], name: &str, m: M, matches: fn(&M, &str) -> bool) {
+    c.bench_function(name, |b| {
+        b.iter(|| lines.iter().filter(|line| matches(&m, line)).count());
+    });
+}
+
+fn indices<M: FuzzyMatcher>(m: &M, line: &str) -> bool {
+    m.fuzzy_indices(line, NEEDLE).is_some()
+}
+
+fn range<M: FuzzyMatcher>(m: &M, line: &str) -> bool {
+    m.fuzzy_match_range(line, NEEDLE).is_some()
+}
+
+fn score<M: FuzzyMatcher>(m: &M, line: &str) -> bool {
+    m.fuzzy_match(line, NEEDLE).is_some()
+}
+
 fn bench_matcher(c: &mut Criterion) {
     let lines = load_lines();
+    let lines = &lines;
 
-    c.bench_function("micro_skim_v2", |b| {
-        let m = SkimMatcherV2::default().smart_case();
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_indices(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
+    let skim_v2 = || SkimMatcherV2::default().smart_case();
+    bench(c, lines, "micro_skim_v2", skim_v2().prepare(NEEDLE), indices);
+    bench(c, lines, "micro_skim_v2_unprepared", skim_v2(), indices);
+
     #[cfg(feature = "frizbee")]
-    c.bench_function("micro_frizbee_score", |b| {
-        let m = FrizbeeMatcher::default().case(CaseMatching::Smart).max_typos(Some(0));
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_match(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    #[cfg(feature = "frizbee")]
-    c.bench_function("micro_frizbee", |b| {
-        let m = FrizbeeMatcher::default().case(CaseMatching::Smart).max_typos(Some(0));
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_indices(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    #[cfg(feature = "frizbee")]
-    c.bench_function("micro_typos_frizbee", |b| {
-        let m = FrizbeeMatcher::default().case(CaseMatching::Smart).max_typos(Some(1));
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_indices(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_arinae", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, false, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_indices(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_arinae_range", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, false, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_match_range(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_arinae_score", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, false, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_match(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_typos_arinae", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, true, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_indices(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_typos_arinae_range", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, true, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_match_range(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
-    c.bench_function("micro_typos_arinae_score", |b| {
-        let m = ArinaeMatcher::new(CaseMatching::Smart, true, false);
-        b.iter(|| {
-            let mut count = 0u64;
-            for line in &lines {
-                if m.fuzzy_match(line, "test").is_some() {
-                    count += 1;
-                }
-            }
-            count
-        });
-    });
+    {
+        let frizbee = |typos| {
+            FrizbeeMatcher::default()
+                .case(CaseMatching::Smart)
+                .max_typos(Some(typos))
+        };
+        bench(c, lines, "micro_frizbee_score", frizbee(0).prepare(NEEDLE), score);
+        bench(c, lines, "micro_frizbee", frizbee(0).prepare(NEEDLE), indices);
+        bench(c, lines, "micro_frizbee_unprepared", frizbee(0), indices);
+        bench(c, lines, "micro_typos_frizbee", frizbee(1).prepare(NEEDLE), indices);
+    }
+
+    let arinae = |typos| ArinaeMatcher::new(CaseMatching::Smart, typos, false);
+    bench(c, lines, "micro_arinae", arinae(false).prepare(NEEDLE), indices);
+    bench(c, lines, "micro_arinae_unprepared", arinae(false), indices);
+    bench(c, lines, "micro_arinae_range", arinae(false).prepare(NEEDLE), range);
+    bench(c, lines, "micro_arinae_score", arinae(false).prepare(NEEDLE), score);
+    bench(c, lines, "micro_typos_arinae", arinae(true).prepare(NEEDLE), indices);
+    bench(
+        c,
+        lines,
+        "micro_typos_arinae_range",
+        arinae(true).prepare(NEEDLE),
+        range,
+    );
+    bench(
+        c,
+        lines,
+        "micro_typos_arinae_score",
+        arinae(true).prepare(NEEDLE),
+        score,
+    );
 }
 
 criterion_group!(benches, bench_matcher);

@@ -184,6 +184,75 @@ fn item_pool_append_take_and_counters() {
 }
 
 #[test]
+fn item_pool_shares_complete_pages_and_keeps_old_partial_pages() {
+    let pool = ItemPool::new();
+    pool.append(vec![item("first"); ITEM_PAGE_SIZE + 1]);
+    let (indices, before) = pool.take_pages();
+    assert_eq!(indices, 0..ITEM_PAGE_SIZE + 1);
+    assert_eq!(before[1].len(), 1);
+
+    pool.append(vec![item("second")]);
+    let (indices, added) = pool.take_pages();
+    assert_eq!(indices, ITEM_PAGE_SIZE + 1..ITEM_PAGE_SIZE + 2);
+    assert_eq!(added[0].get(1).text(), "second");
+    assert_eq!(before[1].len(), 1);
+
+    pool.reset();
+    let (_, after) = pool.take_pages();
+    assert!(Arc::ptr_eq(&before[0], &after[0]));
+    assert!(!Arc::ptr_eq(&before[1], &after[1]));
+    assert!(Arc::ptr_eq(&added[0], &after[1]));
+    let old = pool.clear_pages();
+    pool.append(vec![item("new")]);
+    assert_eq!(old.len(), ITEM_PAGE_SIZE + 2);
+    assert_eq!(old.get(ITEM_PAGE_SIZE + 1).unwrap().text(), "second");
+    assert_eq!(old.iter().count(), old.len());
+    assert_eq!(pool.get(0).unwrap().text(), "new");
+}
+
+#[test]
+fn packed_page_survives_incremental_matching_and_clear() {
+    use crate::helper::item::DefaultSkimItem;
+    let pool = ItemPool::new();
+    let plain = TextPage::from_lines(std::iter::repeat_n("α", ITEM_PAGE_SIZE - 1), ITEM_PAGE_SIZE * 2);
+    pool.append_batch(&SkimItemBatch::plain(plain));
+    let (_, partial) = pool.take_pages();
+    let last = TextPage::from_lines([""].into_iter(), 0);
+    pool.append_batch(&SkimItemBatch::plain(last));
+    pool.append(vec![item("custom")]);
+    let (indices, pages) = pool.take_pages();
+    assert_eq!(indices, ITEM_PAGE_SIZE - 1..ITEM_PAGE_SIZE + 1);
+    assert!(matches!(&*pages[0], ItemPage::Text(_)));
+    assert_eq!(partial[0].len(), ITEM_PAGE_SIZE - 1);
+    pages[0].with_item(0, |row| assert_eq!(row.text(), "α"));
+    pool.reset();
+    let rows = pool.take();
+    assert_eq!(rows[ITEM_PAGE_SIZE - 1].text(), "");
+    assert_eq!(pool.clear().last().unwrap().text(), "custom");
+    assert_eq!(rows[0].output(), "α");
+    assert!(rows[0].as_ref().as_any().is::<DefaultSkimItem>());
+}
+
+#[test]
+fn mixed_page_preserves_headers_custom_items_and_later_text() {
+    let mut options = crate::SkimOptions::default();
+    options.header_lines = 1;
+    let pool = ItemPool::from_options(&options);
+    let batch = SkimItemBatch::plain(TextPage::from_lines(["head", "α", ""].into_iter(), 6));
+    pool.append_batch(&batch);
+    let custom = item("custom");
+    pool.append(vec![Arc::clone(&custom)]);
+    pool.append_batch(&batch);
+    assert_eq!(pool.reserved()[0].text(), "head");
+    assert!(Arc::ptr_eq(&custom, &pool.get(2).unwrap()));
+    let rows = pool.take();
+    assert_eq!(
+        rows.iter().map(|row| row.text()).collect::<Vec<_>>(),
+        ["α", "", "custom", "head", "α", ""]
+    );
+}
+
+#[test]
 fn item_pool_reset_replays_items() {
     let pool = ItemPool::new();
     pool.append(vec![item("a"), item("b")]);

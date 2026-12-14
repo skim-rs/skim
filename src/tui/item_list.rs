@@ -12,7 +12,8 @@ use ratatui::widgets::{
 };
 use regex::Regex;
 
-use crate::item::{ItemPool, MatchEntry, MatchedItem};
+use crate::item::{ItemPool, ItemPoolItems, MatchEntry, MatchedItem};
+use crate::matcher::MatchList;
 use crate::options::feature_flag;
 use crate::theme::ColorTheme;
 use crate::tui::BorderType;
@@ -23,12 +24,12 @@ use crate::{MatchEngine, MatchRange, Selector, SkimItem, SkimOptions};
 
 enum ItemSource {
     Pool(Arc<ItemPool>),
-    Detached(Arc<Vec<Arc<dyn SkimItem>>>),
+    Detached(ItemPoolItems),
 }
 
 impl Default for ItemSource {
     fn default() -> Self {
-        Self::Detached(Arc::default())
+        Self::Detached(ItemPoolItems::default())
     }
 }
 
@@ -36,11 +37,11 @@ impl ItemSource {
     fn get(&self, index: usize) -> Option<Arc<dyn SkimItem>> {
         match self {
             Self::Pool(pool) => pool.get(index),
-            Self::Detached(items) => items.get(index).cloned(),
+            Self::Detached(items) => items.get(index),
         }
     }
 
-    fn with_items<R>(&self, f: impl FnOnce(&[Arc<dyn SkimItem>]) -> R) -> R {
+    fn with_items<R>(&self, f: impl FnOnce(&ItemPoolItems) -> R) -> R {
         match self {
             Self::Pool(pool) => pool.with_items(f),
             Self::Detached(items) => f(items),
@@ -58,7 +59,7 @@ pub(crate) struct AllItems {
 
 /// A complete result list ready for rendering.
 pub(crate) struct ProcessedItems {
-    pub(crate) items: Arc<Vec<MatchEntry>>,
+    pub(crate) items: Arc<MatchList>,
     /// Set instead of `items` for the empty query.
     pub(crate) all: Option<AllItems>,
     pub(crate) pool: Arc<ItemPool>,
@@ -68,7 +69,7 @@ pub(crate) struct ProcessedItems {
     pub(crate) engine: Arc<dyn MatchEngine>,
 }
 
-fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) -> Option<(usize, i32)> {
+fn listed_index(items: &MatchList, all: Option<AllItems>, position: usize) -> Option<(usize, i32)> {
     match all {
         Some(all) if position < all.len => Some((
             if all.descending {
@@ -79,7 +80,7 @@ fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) ->
             0,
         )),
         Some(_) => None,
-        None => items.get(position).map(|entry| (entry.index as usize, entry.score)),
+        None => items.get(position),
     }
 }
 
@@ -87,7 +88,7 @@ fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) ->
 #[allow(clippy::struct_excessive_bools)]
 pub struct ItemList {
     /// The listed items, unless `all` is set. Read them with `len` and `get`.
-    items: Arc<Vec<MatchEntry>>,
+    items: Arc<MatchList>,
     /// Empty query: the listed items are all the items of the pool.
     all: Option<AllItems>,
     source: ItemSource,
@@ -174,13 +175,23 @@ impl ItemList {
         ))
     }
 
+    pub(crate) fn try_for_each<E>(&self, mut f: impl FnMut(&dyn SkimItem, i32) -> Result<(), E>) -> Result<(), E> {
+        // Snapshot the shared pages so the callback can block without holding the pool lock.
+        let source = self.source.with_items(Clone::clone);
+        for position in 0..self.len() {
+            let (index, score) = listed_index(&self.items, self.all, position).unwrap();
+            source.with_item(index, |item| f(item, score)).transpose()?;
+        }
+        Ok(())
+    }
+
     fn resolve_range(&self, positions: Range<usize>) -> Vec<MatchedItem> {
         let mut resolved = Vec::with_capacity(positions.len());
         self.source.with_items(|source| {
             resolved.extend(positions.filter_map(|position| {
                 let (index, score) = listed_index(&self.items, self.all, position)?;
                 Some(MatchedItem::with_engine(
-                    Arc::clone(source.get(index)?),
+                    source.get(index)?,
                     index,
                     score,
                     self.engine.clone(),
@@ -195,9 +206,9 @@ impl ItemList {
     }
 
     /// Retain the old storage when the pool is cleared but the list stays visible.
-    pub(crate) fn detach_from_pool(&mut self, pool: &Arc<ItemPool>, old: Vec<Arc<dyn SkimItem>>) {
+    pub(crate) fn detach_from_pool(&mut self, pool: &Arc<ItemPool>, old: ItemPoolItems) {
         if matches!(&self.source, ItemSource::Pool(source) if Arc::ptr_eq(source, pool)) {
-            self.source = ItemSource::Detached(Arc::new(old));
+            self.source = ItemSource::Detached(old);
         }
     }
 
@@ -350,8 +361,10 @@ impl ItemList {
     }
     /// Toggles the selection state of all items
     pub fn toggle_all(&mut self) {
-        for item in self.resolve_all() {
-            toggle_item(&mut self.selection, item);
+        for position in 0..self.len() {
+            if let Some(item) = self.get(position) {
+                toggle_item(&mut self.selection, item);
+            }
         }
     }
 
@@ -369,8 +382,9 @@ impl ItemList {
     }
     /// Selects all items
     pub fn select_all(&mut self) {
-        self.selection
-            .extend(self.resolve_all().into_iter().filter(|item| !item.disabled()));
+        for position in 0..self.len() {
+            self.select_row(position);
+        }
     }
     /// Clears all selections
     pub fn clear_selection(&mut self) {
@@ -527,41 +541,32 @@ impl ItemList {
         }
     }
 
-    /// How many terminal rows are consumed by items `[from, from + count)`.
-    fn rows_for_range(&self, from: usize, count: usize) -> usize {
-        (from..from + count).map(|i| self.item_row_count(i)).sum()
-    }
-
-    /// How many rows are consumed by items `[offset..=current]`, with `sub_offset`
-    /// leading sub-lines of `items[offset]` already scrolled off.
-    fn rows_visible(&self, offset: usize, sub_offset: usize, current: usize) -> usize {
-        if offset > current {
-            return 0;
+    /// Moves the top of the viewport down only as far as necessary.
+    fn advance_to_fit(&self, available_rows: usize) -> (usize, usize) {
+        if self.current == self.offset {
+            return (self.offset, self.sub_offset);
         }
-        let top_rows = self.item_row_count(offset).saturating_sub(sub_offset);
-        if offset == current {
-            return top_rows;
+        if self.multiline.is_none() {
+            return (
+                self.offset
+                    .max(self.current.saturating_sub(available_rows.saturating_sub(1))),
+                0,
+            );
         }
-        top_rows + self.rows_for_range(offset + 1, current - offset)
-    }
 
-    /// Advance `(offset, sub_offset)` one row at a time until `current` fits
-    /// within `available_rows`.  Returns the new `(offset, sub_offset)`.
-    fn advance_to_fit(&self, current: usize, available_rows: usize) -> (usize, usize) {
-        let mut offset = self.offset;
-        let mut sub_offset = self.sub_offset;
-        while offset < current && self.rows_visible(offset, sub_offset, current) > available_rows {
-            let top_rows = self.item_row_count(offset);
-            if sub_offset + 1 < top_rows {
-                // Still more sub-lines in the top item: scroll one sub-line off.
-                sub_offset += 1;
-            } else {
-                // Entire top item scrolled off: move to next item.
-                offset += 1;
-                sub_offset = 0;
+        // Count backwards so even a long jump inspects only the rows that can fit.
+        let mut offset = self.current;
+        let mut rows = available_rows.saturating_sub(self.item_row_count(offset));
+        while offset > self.offset && rows > 0 {
+            offset -= 1;
+            let height = self.item_row_count(offset);
+            let skipped = if offset == self.offset { self.sub_offset } else { 0 };
+            if height.saturating_sub(skipped) >= rows || offset == self.offset {
+                return (offset, skipped.max(height.saturating_sub(rows)));
             }
+            rows -= height;
         }
-        (offset, sub_offset)
+        (offset, 0)
     }
 }
 
@@ -709,9 +714,8 @@ impl SkimWidget for ItemList {
             // Cursor moved above the top item: snap to it with no sub-line offset.
             this.offset = this.current;
             this.sub_offset = 0;
-        } else if this.rows_visible(this.offset, this.sub_offset, this.current) > available_rows {
-            // Current item is below the visible window: advance one row at a time.
-            (this.offset, this.sub_offset) = this.advance_to_fit(this.current, available_rows);
+        } else {
+            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
         }
         let initial_current = this.selected();
 

@@ -744,9 +744,10 @@ Given an `Option<SkimItemReceiver>`, skim will read items accordingly, do its
 job and bring us back the user selection including the selected items, the
 query, etc. Note that:
 
-- `SkimItemReceiver` is `crossbeam::channel::Receiver<Arc<dyn SkimItem>>`
+- `SkimItemReceiver` is `kanal::Receiver<SkimItemBatch>`. To send custom items,
+  use `sender.send(items.into())` with a `Vec<Arc<dyn SkimItem>>`.
 - If it is none, it will invoke the given command and read items from command output
-- Otherwise, it will read the items from the (crossbeam) channel.
+- Otherwise, it will read the items from the channel.
 
 Trait `SkimItem` is provided to customize how a line could be displayed,
 compared and previewed. It is implemented by default for `AsRef<str>`

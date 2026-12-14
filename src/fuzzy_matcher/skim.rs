@@ -23,7 +23,7 @@ use std::fmt::Formatter;
 use thread_local::ThreadLocal;
 
 use super::skim::Movement::{Match, Skip};
-use super::util::{char_equal, cheap_matches};
+use super::util::{PreparedNeedle, char_equal, cheap_matches};
 use super::{FuzzyMatcher, IndexType, MatchIndices, ScoreType};
 
 #[derive(Copy, Clone, Debug)]
@@ -362,6 +362,7 @@ pub struct SkimMatcherV2 {
     m_cache: ThreadLocal<RefCell<Vec<MatrixCell>>>,
     c_cache: ThreadLocal<RefCell<Vec<char>>>, // vector to store the characters of choice
     p_cache: ThreadLocal<RefCell<Vec<char>>>, // vector to store the characters of pattern
+    prepared: Option<PreparedNeedle>,
 }
 
 impl Default for SkimMatcherV2 {
@@ -376,6 +377,7 @@ impl Default for SkimMatcherV2 {
             m_cache: ThreadLocal::new(),
             c_cache: ThreadLocal::new(),
             p_cache: ThreadLocal::new(),
+            prepared: None,
         }
     }
 }
@@ -399,6 +401,7 @@ impl SkimMatcherV2 {
     #[must_use]
     pub fn ignore_case(mut self) -> Self {
         self.case = CaseMatching::Ignore;
+        self.prepared = None;
         self
     }
 
@@ -406,6 +409,7 @@ impl SkimMatcherV2 {
     #[must_use]
     pub fn smart_case(mut self) -> Self {
         self.case = CaseMatching::Smart;
+        self.prepared = None;
         self
     }
 
@@ -413,6 +417,7 @@ impl SkimMatcherV2 {
     #[must_use]
     pub fn respect_case(mut self) -> Self {
         self.case = CaseMatching::Respect;
+        self.prepared = None;
         self
     }
 
@@ -583,6 +588,14 @@ impl SkimMatcherV2 {
         string.chars().any(char::is_uppercase)
     }
 
+    fn is_case_sensitive(&self, pattern: &str) -> bool {
+        match self.case {
+            CaseMatching::Respect => true,
+            CaseMatching::Ignore => false,
+            CaseMatching::Smart => Self::contains_upper(pattern),
+        }
+    }
+
     /// Performs fuzzy matching with full algorithm and returns score and indices
     ///
     /// # Panics
@@ -592,28 +605,23 @@ impl SkimMatcherV2 {
             return Some((0, Vec::new()));
         }
 
-        let case_sensitive = match self.case {
-            CaseMatching::Respect => true,
-            CaseMatching::Ignore => false,
-            CaseMatching::Smart => Self::contains_upper(pattern),
-        };
-
         let compressed = !with_pos;
 
         // initialize the score matrix
         let mut m = self.m_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
         let mut choice_chars = self.c_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        let mut pattern_chars = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
+        let mut pattern_buf = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
 
         choice_chars.clear();
         choice_chars.reserve(choice.chars().count());
         choice_chars.extend(choice.chars());
 
-        pattern_chars.clear();
-        pattern_chars.reserve(pattern.chars().count());
-        pattern_chars.extend(pattern.chars());
+        let (pattern_chars, case_sensitive) =
+            PreparedNeedle::resolve(self.prepared.as_ref(), pattern, &mut pattern_buf, |p| {
+                self.is_case_sensitive(p)
+            });
 
-        let first_match_indices = cheap_matches(&choice_chars, &pattern_chars, case_sensitive)?;
+        let first_match_indices = cheap_matches(&choice_chars, pattern_chars, case_sensitive)?;
 
         let cols = choice_chars.len() + 1;
         let num_char_pattern = pattern_chars.len();
@@ -622,7 +630,7 @@ impl SkimMatcherV2 {
         if self.element_limit > 0 && self.element_limit < rows * cols {
             return self.simple_match(
                 &choice_chars,
-                &pattern_chars,
+                pattern_chars,
                 &first_match_indices,
                 case_sensitive,
                 with_pos,
@@ -637,7 +645,7 @@ impl SkimMatcherV2 {
             self.build_score_matrix(
                 &mut matrix,
                 &choice_chars,
-                &pattern_chars,
+                pattern_chars,
                 &first_match_indices,
                 compressed,
                 case_sensitive,
@@ -694,7 +702,7 @@ impl SkimMatcherV2 {
         // themselves before freeing their backing storage.
         drop(m);
         drop(choice_chars);
-        drop(pattern_chars);
+        drop(pattern_buf);
         if !self.use_cache {
             // drop the allocated memory
             self.m_cache.get().map(|cell| cell.replace(vec![]));
@@ -815,6 +823,11 @@ impl SkimMatcherV2 {
 }
 
 impl FuzzyMatcher for SkimMatcherV2 {
+    fn prepare(mut self, needle: &str) -> Self {
+        self.prepared = Some(PreparedNeedle::new(needle, self.is_case_sensitive(needle)));
+        self
+    }
+
     fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
         self.fuzzy(choice, pattern, true)
             .map(|(s, v)| (s, MatchIndices::from(v)))

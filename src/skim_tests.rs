@@ -37,8 +37,8 @@ async fn listener_accepts_client_that_already_closed() {
 #[test]
 fn enqueue_items_batches_in_order_and_closes_when_sender_is_dropped() {
     let (_, rx) = enqueue_items((0..1025).map(|index| index.to_string())).unwrap();
-    let first = rx.recv().unwrap();
-    let last = rx.recv().unwrap();
+    let first: Vec<_> = rx.recv().unwrap().into_iter().collect();
+    let last: Vec<_> = rx.recv().unwrap().into_iter().collect();
     assert_eq!(first.len(), 1024);
     assert_eq!(first[0].text(), "0");
     assert_eq!(first[1023].text(), "1023");
@@ -73,7 +73,7 @@ fn started_skim_with(options: SkimOptions, items: &[&str]) -> Skim<TestBackend> 
         .iter()
         .map(|s| Arc::new(s.to_string()) as Arc<dyn SkimItem>)
         .collect();
-    tx.send(batch).unwrap();
+    tx.send(batch.into()).unwrap();
     drop(tx); // close the channel so the reader finishes
 
     let backend = TestBackend::new(40, 10);

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::helper::item::strip_ansi;
+use crate::helper::item::{DefaultSkimItem, strip_ansi_text};
 use crate::item::{ItemPool, MatchEntry, MatchedItem};
 use crate::matcher::{Matcher, MatcherControl, MergeStrategy};
 use crate::prelude::ExactOrFuzzyEngineFactory;
@@ -170,7 +170,7 @@ pub struct App {
     memory_released: bool,
     /// The last item that had focus, tracked so the `focus` event fires only
     /// when the focused item actually changes on cursor movement.
-    last_focused: Option<Arc<dyn SkimItem>>,
+    last_focused: Option<MatchedItem>,
 }
 
 impl Widget for &mut App {
@@ -474,18 +474,23 @@ impl App {
     /// Returns a `focus` event if the focused item changed since the last call,
     /// updating the tracked item. Used by [`Self::on_selection_changed`].
     fn take_focus_event(&mut self) -> Option<Event> {
-        let focused = self.item_list.selected().map(|m| m.item);
-        let changed = match (&self.last_focused, &focused) {
-            (Some(prev), Some(curr)) => !Arc::ptr_eq(prev, curr),
-            (None, None) => false,
-            _ => true,
+        let focused = self.item_list.selected();
+        let pooled = |m: &MatchedItem| {
+            m.downcast_item::<DefaultSkimItem>()
+                .is_some_and(DefaultSkimItem::is_pooled)
         };
-        if changed {
-            self.last_focused = focused;
-            Some(Event::Key(SkimEvent::Focus.into()))
-        } else {
-            None
+        let same = match (&self.last_focused, &focused) {
+            // Resolving the same packed line twice gives two different Arc handles.
+            (Some(a), Some(b)) if pooled(a) && pooled(b) => a == b,
+            // A reload can replace a custom item with one of equal text and index.
+            (Some(a), Some(b)) => Arc::ptr_eq(&a.item, &b.item),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same {
+            return None;
         }
+        self.last_focused = focused;
+        Some(Event::Key(SkimEvent::Focus.into()))
     }
 
     /// Polls the async reader/matcher state and returns any newly-due
@@ -866,7 +871,7 @@ impl App {
             }
             Event::ClearItems => {
                 // The old items stay displayed until the new results arrive.
-                let old = self.item_pool.clear();
+                let old = self.item_pool.clear_pages();
                 self.item_list.detach_from_pool(&self.item_pool, old);
                 self.restart_matcher(true);
             }
@@ -1457,7 +1462,7 @@ impl App {
             items.retain(|item| !item.disabled());
             items
         } else if self.options.multi && !self.item_list.selection.is_empty() {
-            self.item_list.selection.clone().into_iter().collect()
+            self.item_list.selection.iter().cloned().collect()
         } else if let Some(sel) = self.item_list.selected() {
             vec![sel]
         } else {
@@ -1649,7 +1654,7 @@ impl App {
             ("KEY", self.last_key.clone().unwrap_or_default()),
         ];
         if let Some(item) = self.item_list.selected() {
-            vars.push(("CURRENT_ITEM", strip_ansi(&item.output()).0));
+            vars.push(("CURRENT_ITEM", strip_ansi_text(&item.output())));
         }
         // Join lazily and stop as soon as the value is too large to export:
         // `--select-all` on a huge list must not strip every item first. The
@@ -1660,7 +1665,7 @@ impl App {
             if index > 0 {
                 joined.push('\n');
             }
-            joined.push_str(&strip_ansi(&item.output()).0);
+            joined.push_str(&strip_ansi_text(&item.output()));
             if joined.len() > MAX_ENV_VALUE_BYTES {
                 too_large = true;
                 break;

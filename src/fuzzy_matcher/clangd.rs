@@ -20,7 +20,9 @@
 //! Algorithm modified from
 //! https://github.com/llvm-mirror/clang-tools-extra/blob/master/clangd/FuzzyMatch.cpp
 //! Also check: https://github.com/lewang/flx/issues/98
-use crate::fuzzy_matcher::util::{CharRole, CharType, char_equal, char_role, char_type_of, cheap_matches};
+use crate::fuzzy_matcher::util::{
+    CharRole, CharType, PreparedNeedle, char_equal, char_role, char_type_of, cheap_matches,
+};
 use crate::fuzzy_matcher::{FuzzyMatcher, IndexType, MatchIndices, ScoreType};
 use std::cell::RefCell;
 use std::cmp::max;
@@ -41,7 +43,8 @@ pub struct ClangdMatcher {
     use_cache: bool,
 
     c_cache: ThreadLocal<RefCell<Vec<char>>>, // vector to store the characters of choice
-    p_cache: ThreadLocal<RefCell<Vec<char>>>, // vector to store the characters of pattern
+    p_cache: ThreadLocal<RefCell<Vec<char>>>,
+    prepared: Option<PreparedNeedle>, // vector to store the characters of pattern
 }
 
 impl Default for ClangdMatcher {
@@ -51,6 +54,7 @@ impl Default for ClangdMatcher {
             use_cache: true,
             c_cache: ThreadLocal::new(),
             p_cache: ThreadLocal::new(),
+            prepared: None,
         }
     }
 }
@@ -60,6 +64,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn ignore_case(mut self) -> Self {
         self.case = CaseMatching::Ignore;
+        self.prepared = None;
         self
     }
 
@@ -67,6 +72,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn smart_case(mut self) -> Self {
         self.case = CaseMatching::Smart;
+        self.prepared = None;
         self
     }
 
@@ -74,6 +80,7 @@ impl ClangdMatcher {
     #[must_use]
     pub fn respect_case(mut self) -> Self {
         self.case = CaseMatching::Respect;
+        self.prepared = None;
         self
     }
 
@@ -104,28 +111,31 @@ impl ClangdMatcher {
 }
 
 impl FuzzyMatcher for ClangdMatcher {
-    fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
-        let case_sensitive = self.is_case_sensitive(pattern);
+    fn prepare(mut self, needle: &str) -> Self {
+        self.prepared = Some(PreparedNeedle::new(needle, self.is_case_sensitive(needle)));
+        self
+    }
 
+    fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(ScoreType, MatchIndices)> {
         let mut choice_chars = self.c_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        let mut pattern_chars = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
+        let mut pattern_buf = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
 
         choice_chars.clear();
         for char in choice.chars() {
             choice_chars.push(char);
         }
 
-        pattern_chars.clear();
-        for char in pattern.chars() {
-            pattern_chars.push(char);
-        }
+        let (pattern_chars, case_sensitive) =
+            PreparedNeedle::resolve(self.prepared.as_ref(), pattern, &mut pattern_buf, |p| {
+                self.is_case_sensitive(p)
+            });
 
-        cheap_matches(&choice_chars, &pattern_chars, case_sensitive)?;
+        cheap_matches(&choice_chars, pattern_chars, case_sensitive)?;
 
         let num_pattern_chars = pattern_chars.len();
         let num_choice_chars = choice_chars.len();
 
-        let dp = build_graph(&choice_chars, &pattern_chars, false, case_sensitive);
+        let dp = build_graph(&choice_chars, pattern_chars, false, case_sensitive);
 
         // search backwards for the matched indices
         let mut indices_reverse = Vec::with_capacity(num_pattern_chars);
@@ -160,7 +170,7 @@ impl FuzzyMatcher for ClangdMatcher {
         // Release the cache borrows before (optionally) freeing their backing
         // storage below; `replace` would otherwise re-borrow the same RefCells.
         drop(choice_chars);
-        drop(pattern_chars);
+        drop(pattern_buf);
         if !self.use_cache {
             // drop the allocated memory
             self.c_cache.get().map(|cell| cell.replace(vec![]));
@@ -175,27 +185,25 @@ impl FuzzyMatcher for ClangdMatcher {
     }
 
     fn fuzzy_match(&self, choice: &str, pattern: &str) -> Option<ScoreType> {
-        let case_sensitive = self.is_case_sensitive(pattern);
-
         let mut choice_chars = self.c_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        let mut pattern_chars = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
+        let mut pattern_buf = self.p_cache.get_or(|| RefCell::new(Vec::new())).borrow_mut();
 
         choice_chars.clear();
         for char in choice.chars() {
             choice_chars.push(char);
         }
 
-        pattern_chars.clear();
-        for char in pattern.chars() {
-            pattern_chars.push(char);
-        }
+        let (pattern_chars, case_sensitive) =
+            PreparedNeedle::resolve(self.prepared.as_ref(), pattern, &mut pattern_buf, |p| {
+                self.is_case_sensitive(p)
+            });
 
-        cheap_matches(&choice_chars, &pattern_chars, case_sensitive)?;
+        cheap_matches(&choice_chars, pattern_chars, case_sensitive)?;
 
         let num_pattern_chars = pattern_chars.len();
         let num_choice_chars = choice_chars.len();
 
-        let dp = build_graph(&choice_chars, &pattern_chars, true, case_sensitive);
+        let dp = build_graph(&choice_chars, pattern_chars, true, case_sensitive);
 
         let cell = dp[num_pattern_chars & 1][num_choice_chars];
         let score = max(cell.hit, cell.missed);
@@ -203,7 +211,7 @@ impl FuzzyMatcher for ClangdMatcher {
         // Release the cache borrows before (optionally) freeing their backing
         // storage below; `replace` would otherwise re-borrow the same RefCells.
         drop(choice_chars);
-        drop(pattern_chars);
+        drop(pattern_buf);
         if !self.use_cache {
             // drop the allocated memory
             self.c_cache.get().map(|cell| cell.replace(vec![]));

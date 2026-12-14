@@ -41,16 +41,21 @@ use thread_local::ThreadLocal;
 use self::algo::{full_dp, range_dp};
 use self::atom::Atom;
 use self::banding::{BandingInfo, compute_banding};
-use self::constants::{CAMEL_CASE_BONUS, START_OF_STRING_BONUS};
+use self::constants::{CAMEL_CASE_BONUS, MATCH_BONUS, START_OF_STRING_BONUS};
 use self::prefilter::cheap_typo_prefilter;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use self::wavefront::{WaveBufs, wavefront_range_dp};
 
 use self::matrix::{CELL_ZERO, Cell, Dir, RankRows, SWMatrix};
 use crate::CaseMatching;
+use crate::fuzzy_matcher::util::PreparedNeedle;
 use crate::fuzzy_matcher::{FuzzyMatcher, MatchIndices, ScoreType};
 
 type Score = i16;
+
+fn positional_bonus<C: Atom>(prev: C, cur: C) -> Score {
+    prev.separator_bonus() + CAMEL_CASE_BONUS * Score::from(prev.is_lowercase() && !cur.is_lowercase())
+}
 
 fn precompute_bonuses<C: Atom>(cho: &[C], buf: &mut Vec<Score>) {
     // Reset length (O(1), no deallocation) then fill with fresh values.
@@ -61,11 +66,7 @@ fn precompute_bonuses<C: Atom>(cho: &[C], buf: &mut Vec<Score>) {
     //     bonus depends on the separator — see SEPARATOR_TABLE in constants.rs),
     //   - CAMEL_CASE_BONUS when transitioning from lowercase to non-lowercase.
     // Using a safe iterator lets the compiler auto-vectorise the loop.
-    let bonus_iter = std::iter::once(START_OF_STRING_BONUS).chain(cho.windows(2).map(|w| {
-        let prev = w[0];
-        let cur = w[1];
-        prev.separator_bonus() + CAMEL_CASE_BONUS * Score::from(prev.is_lowercase() && !cur.is_lowercase())
-    }));
+    let bonus_iter = std::iter::once(START_OF_STRING_BONUS).chain(cho.windows(2).map(|w| positional_bonus(w[0], w[1])));
     buf.extend(bonus_iter);
 }
 
@@ -85,6 +86,7 @@ pub struct ArinaeMatcher {
     #[allow(clippy::type_complexity)]
     char_buf: ThreadLocal<RefCell<(Vec<char>, Vec<char>)>>,
     bonus_buf: ThreadLocal<RefCell<Vec<Score>>>,
+    prepared: Option<PreparedNeedle>,
 }
 
 impl ArinaeMatcher {
@@ -99,10 +101,20 @@ impl ArinaeMatcher {
         }
     }
 
-    #[inline(always)]
-    fn respect_case<C: Atom>(&self, pattern: &[C]) -> bool {
+    fn respect_case(&self, pattern: &str) -> bool {
         self.case == CaseMatching::Respect
-            || (self.case == CaseMatching::Smart && pattern.iter().any(|&b| Into::<char>::into(b).is_uppercase()))
+            || (self.case == CaseMatching::Smart && pattern.chars().any(char::is_uppercase))
+    }
+
+    /// Pattern chars and case sensitivity, from `prepare` when possible.
+    fn resolve<'a>(&'a self, pattern: &str, buf: &'a mut Vec<char>) -> (&'a [char], bool) {
+        PreparedNeedle::resolve(self.prepared.as_ref(), pattern, buf, |p| self.respect_case(p))
+    }
+
+    /// Case sensitivity of an ASCII pattern, from `prepare` when possible.
+    fn ascii_respect_case(&self, pattern: &str) -> bool {
+        PreparedNeedle::matching(self.prepared.as_ref(), pattern)
+            .map_or_else(|| self.respect_case(pattern), |p| p.case_sensitive)
     }
 
     /// Dispatch to `full_dp` with the appropriate const generics.
@@ -129,15 +141,19 @@ impl ArinaeMatcher {
     /// Generic helper: run full DP over slices of Atom.
     /// If `compute_indices` is true, returns the matched indices; otherwise
     /// returns a single-element vec containing the 1-indexed end column.
-    fn match_slices<C: Atom>(&self, cho: &[C], pat: &[C], compute_indices: bool) -> Option<(ScoreType, MatchIndices)> {
+    fn match_slices<C: Atom>(
+        &self,
+        cho: &[C],
+        pat: &[C],
+        respect_case: bool,
+        compute_indices: bool,
+    ) -> Option<(ScoreType, MatchIndices)> {
         if pat.is_empty() {
             return Some((0, MatchIndices::new()));
         }
         if cho.is_empty() {
             return None;
         }
-
-        let respect_case = self.respect_case(pat);
 
         // Prefilter for typo mode.
         if self.allow_typos && !cheap_typo_prefilter(pat, cho, respect_case) {
@@ -170,9 +186,8 @@ impl ArinaeMatcher {
 
         // Fast path for ASCII matching
         if choice.is_ascii() && pattern.is_ascii() {
-            let cho = choice.as_bytes();
-            let pat = pattern.as_bytes();
-            return self.match_slices(cho, pat, compute_indices);
+            let respect_case = self.ascii_respect_case(pattern);
+            return self.match_slices(choice.as_bytes(), pattern.as_bytes(), respect_case, compute_indices);
         }
 
         let mut bufs = self
@@ -180,30 +195,30 @@ impl ArinaeMatcher {
             .get_or(|| RefCell::new((Vec::new(), Vec::new())))
             .borrow_mut();
         let (ref mut pat_buf, ref mut cho_buf) = *bufs;
-        pat_buf.clear();
-        pat_buf.extend(pattern.chars());
         cho_buf.clear();
         cho_buf.extend(choice.chars());
+        let (pat, respect_case) = self.resolve(pattern, pat_buf);
+        self.match_slices(cho_buf, pat, respect_case, compute_indices)
+    }
 
-        let respect_case = self.respect_case(pat_buf);
-
-        // Prefilter for typo mode only.
-        if self.allow_typos && !cheap_typo_prefilter(pat_buf, cho_buf, respect_case) {
-            return None;
+    fn single_ascii_range(&self, choice: &[u8], needle: u8, respect_case: bool) -> Option<(ScoreType, usize, usize)> {
+        // The first DP row has no diagonal predecessor, so only the positional bonus can improve the score.
+        let mut best = 0;
+        let mut pos = 0;
+        for (i, &c) in choice.iter().enumerate() {
+            if Atom::eq(needle, c, respect_case) {
+                let bonus = if i == 0 {
+                    START_OF_STRING_BONUS
+                } else {
+                    positional_bonus(choice[i - 1], c)
+                };
+                let score = MATCH_BONUS + 2 * bonus;
+                if score > best || (self.use_last_match && score == best) {
+                    (best, pos) = (score, i);
+                }
+            }
         }
-
-        // Compute banding before bonuses — rejects non-matches without allocating.
-        let banding = if self.allow_typos {
-            compute_banding::<true, char>(pat_buf, cho_buf, respect_case)?
-        } else {
-            compute_banding::<false, char>(pat_buf, cho_buf, respect_case)?
-        };
-
-        let mut bonus_buf = self.bonus_buf.get_or(|| RefCell::new(Vec::new())).borrow_mut();
-        precompute_bonuses(cho_buf, &mut bonus_buf);
-
-        // Call dispatch_dp directly to avoid double-borrowing bonus_buf.
-        self.dispatch_dp(cho_buf, pat_buf, &bonus_buf, respect_case, compute_indices, &banding)
+        (best > 0).then_some((ScoreType::from(best), pos, pos))
     }
 
     /// Run the DP and return `(score, begin, end)` without collecting all indices.
@@ -222,7 +237,7 @@ impl ArinaeMatcher {
         let range = if choice.is_ascii() && pattern.is_ascii() {
             let cho = choice.as_bytes();
             let pat = pattern.as_bytes();
-            let respect_case = self.respect_case(pat);
+            let respect_case = self.ascii_respect_case(pattern);
             if self.allow_typos && !cheap_typo_prefilter(pat, cho, respect_case) {
                 return None;
             }
@@ -274,11 +289,9 @@ impl ArinaeMatcher {
                 .get_or(|| RefCell::new((Vec::new(), Vec::new())))
                 .borrow_mut();
             let (ref mut pat_buf, ref mut cho_buf) = *bufs;
-            pat_buf.clear();
-            pat_buf.extend(pattern.chars());
             cho_buf.clear();
             cho_buf.extend(choice.chars());
-            let respect_case = self.respect_case(pat_buf);
+            let (pat_buf, respect_case) = self.resolve(pattern, pat_buf);
             if self.allow_typos && !cheap_typo_prefilter(pat_buf, cho_buf, respect_case) {
                 return None;
             }
@@ -321,11 +334,22 @@ impl ArinaeMatcher {
 // ---------------------------------------------------------------------------
 
 impl FuzzyMatcher for ArinaeMatcher {
+    fn prepare(mut self, needle: &str) -> Self {
+        self.prepared = Some(PreparedNeedle::new(needle, self.respect_case(needle)));
+        self
+    }
+
     fn fuzzy_match(&self, choice: &str, pattern: &str) -> Option<ScoreType> {
-        self.run_range(choice, pattern).map(|x| x.0)
+        self.fuzzy_match_range(choice, pattern).map(|x| x.0)
     }
 
     fn fuzzy_match_range(&self, choice: &str, pattern: &str) -> Option<(ScoreType, usize, usize)> {
+        if let [needle] = pattern.as_bytes()
+            && !self.allow_typos
+            && choice.is_ascii()
+        {
+            return self.single_ascii_range(choice.as_bytes(), *needle, self.ascii_respect_case(pattern));
+        }
         self.run_range(choice, pattern)
     }
 

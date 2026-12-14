@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Error, Formatter};
 
-use crate::engine::util::normalize_with_char_mapping;
+use crate::engine::util::{normalize, normalize_with_char_mapping};
 use crate::{CaseMatching, MatchEngine, MatchEngineFactory, MatchResult, Rank, SkimItem};
 
 /// Engine that normalizes text before matching
@@ -24,8 +24,7 @@ impl NormalizedEngine {
 
 impl MatchEngine for NormalizedEngine {
     fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
-        let (normalized_text, _) = normalize_with_char_mapping(&item.text());
-        self.inner.match_rank(&NormalizedItem(normalized_text))
+        self.inner.match_rank(&NormalizedItem(normalize(&item.text())))
     }
 
     fn match_item(&self, item: &dyn SkimItem) -> Option<MatchResult> {
@@ -79,11 +78,7 @@ impl NormalizedEngineFactory {
 
 impl MatchEngineFactory for NormalizedEngineFactory {
     fn create_engine_with_case(&self, query: &str, case: CaseMatching) -> Box<dyn MatchEngine> {
-        // Normalize the query
-        let (normalized_query, _) = normalize_with_char_mapping(query);
-
-        // Create the inner engine with the normalized query
-        let inner_engine = self.inner.create_engine_with_case(&normalized_query, case);
+        let inner_engine = self.inner.create_engine_with_case(&normalize(query), case);
 
         // Wrap it in a NormalizedEngine
         Box::new(NormalizedEngine::new(inner_engine))

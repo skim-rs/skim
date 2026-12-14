@@ -389,6 +389,24 @@ fn range_consistent_with_indices() {
     }
 }
 
+#[test]
+fn single_ascii_character_range_matches_full_dp() {
+    for case in [CaseMatching::Respect, CaseMatching::Ignore, CaseMatching::Smart] {
+        for last in [false, true] {
+            let m = ArinaeMatcher::new(case, false, last);
+            for choice in ["a", "AaAa", "xA_A/a-A", "a.a A/A", "xyz", ""] {
+                for query in ["a", "A", "_", ".", "/"] {
+                    let full = m.fuzzy_indices(choice, query).map(|(score, indices)| {
+                        assert_eq!(indices.len(), 1);
+                        (score, indices[0], indices[0])
+                    });
+                    assert_eq!(m.fuzzy_match_range(choice, query), full, "{choice:?} {query:?}");
+                }
+            }
+        }
+    }
+}
+
 // ----- Prefilter regression tests -----
 
 /// Extending a typo-tolerant match with an additional character must not cause
@@ -670,13 +688,13 @@ mod kernel {
     fn match_slices_empty_pattern_is_trivial_match() {
         let m = ArinaeMatcher::default();
         // Empty pattern → score 0 with no indices, regardless of the choice.
-        assert_eq!(m.match_slices(b"abc", b"", true), Some((0, vec![])));
+        assert_eq!(m.match_slices(b"abc", b"", false, true), Some((0, vec![])));
     }
 
     #[test]
     fn match_slices_empty_choice_never_matches() {
         let m = ArinaeMatcher::default();
-        assert_eq!(m.match_slices(b"", b"abc", true), None);
+        assert_eq!(m.match_slices(b"", b"abc", false, true), None);
     }
 
     // ----- helpers guards -----

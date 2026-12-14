@@ -14,7 +14,8 @@ use clap::ValueEnum;
 #[cfg(feature = "cli")]
 use clap::builder::PossibleValue;
 
-use crate::spinlock::{SpinLock, SpinLockGuard};
+use crate::helper::item::TextPage;
+use crate::spinlock::SpinLock;
 use crate::{MatchEngine, MatchResult, Rank, SkimItem};
 use tokio::sync::Notify;
 
@@ -60,6 +61,10 @@ impl RankBuilder {
         &self.criterion
     }
 
+    pub(crate) fn index_key(&self, index: i32) -> i32 {
+        if self.tac { index.saturating_neg() } else { index }
+    }
+
     fn sort_key(&self, rank: &Rank) -> [i32; 6] {
         let configured = rank.sort_key(&self.criterion);
         let mut key = [0; 6];
@@ -74,11 +79,7 @@ impl RankBuilder {
                 };
             }
         }
-        key[5] = if self.tac {
-            rank.index.saturating_neg()
-        } else {
-            rank.index
-        };
+        key[5] = self.index_key(rank.index);
         key
     }
 
@@ -212,32 +213,36 @@ impl MatchEntry {
 
     /// Merges two lists already sorted by the same criteria in O(n + m) time.
     #[must_use]
-    pub fn merge_sorted(mut existing: &[Self], mut incoming: &[Self]) -> Vec<Self> {
-        let mut merged = Vec::with_capacity(existing.len() + incoming.len());
-        if existing.last().zip(incoming.first()).is_none_or(|(a, b)| a <= b) {
-            merged.extend_from_slice(existing);
-            merged.extend_from_slice(incoming);
-            return merged;
-        }
-        if incoming.last().zip(existing.first()).is_some_and(|(b, a)| b < a) {
-            merged.extend_from_slice(incoming);
-            merged.extend_from_slice(existing);
-            return merged;
-        }
+    pub fn merge_sorted(existing: &[Self], incoming: &[Self]) -> Vec<Self> {
+        merge_sorted(existing, incoming)
+    }
+}
 
-        while let ([a, rest_a @ ..], [b, rest_b @ ..]) = (existing, incoming) {
-            if a <= b {
-                merged.push(*a);
-                existing = rest_a;
-            } else {
-                merged.push(*b);
-                incoming = rest_b;
-            }
-        }
+pub(crate) fn merge_sorted<T: Copy + Ord>(mut existing: &[T], mut incoming: &[T]) -> Vec<T> {
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    if existing.last().zip(incoming.first()).is_none_or(|(a, b)| a <= b) {
         merged.extend_from_slice(existing);
         merged.extend_from_slice(incoming);
-        merged
+        return merged;
     }
+    if incoming.last().zip(existing.first()).is_some_and(|(b, a)| b < a) {
+        merged.extend_from_slice(incoming);
+        merged.extend_from_slice(existing);
+        return merged;
+    }
+
+    while let ([a, rest_a @ ..], [b, rest_b @ ..]) = (existing, incoming) {
+        if a <= b {
+            merged.push(*a);
+            existing = rest_a;
+        } else {
+            merged.push(*b);
+            incoming = rest_b;
+        }
+    }
+    merged.extend_from_slice(existing);
+    merged.extend_from_slice(incoming);
+    merged
 }
 
 /// An input item resolved from a match, for display, selection, or output.
@@ -341,14 +346,159 @@ impl PartialEq for MatchedItem {
 impl Eq for MatchedItem {}
 
 //------------------------------------------------------------------------------
-const ITEM_POOL_CAPACITY: usize = 16384;
+pub(crate) const ITEM_PAGE_SIZE: usize = 4096;
+/// A batch of reader input. Convert custom items with `Vec<Arc<dyn SkimItem>>::into()`.
+#[derive(Clone)]
+pub struct SkimItemBatch(ItemPage);
+
+impl From<Vec<Arc<dyn SkimItem>>> for SkimItemBatch {
+    fn from(items: Vec<Arc<dyn SkimItem>>) -> Self {
+        Self(ItemPage::Items(items))
+    }
+}
+
+impl IntoIterator for SkimItemBatch {
+    type Item = Arc<dyn SkimItem>;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_items().into_iter()
+    }
+}
+
+impl SkimItemBatch {
+    pub(crate) fn plain(page: TextPage) -> Self {
+        Self(ItemPage::Text(Arc::new(page)))
+    }
+
+    /// Number of input lines.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether this batch has no input lines.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ItemPage {
+    Items(Vec<Arc<dyn SkimItem>>),
+    Text(Arc<TextPage>),
+}
+
+impl ItemPage {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Items(items) => items.len(),
+            Self::Text(page) => page.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Arc<dyn SkimItem> {
+        match self {
+            Self::Items(items) => Arc::clone(&items[index]),
+            Self::Text(page) => Arc::new(page.item(index)),
+        }
+    }
+
+    fn into_items(self) -> Vec<Arc<dyn SkimItem>> {
+        match self {
+            Self::Items(items) => items,
+            Self::Text(_) => (0..self.len()).map(|i| self.get(i)).collect(),
+        }
+    }
+
+    // Matching only needs a temporary view, not a heap allocation per line.
+    pub(crate) fn with_item<R>(&self, index: usize, f: impl FnOnce(&dyn SkimItem) -> R) -> R {
+        match self {
+            Self::Items(items) => f(items[index].as_ref()),
+            Self::Text(page) => f(&page.item(index)),
+        }
+    }
+
+    fn extend(&mut self, source: &Self, range: std::ops::Range<usize>) {
+        if let (Self::Text(page), Self::Text(lines)) = (&mut *self, source)
+            && Arc::make_mut(page).try_extend(lines, range.clone())
+        {
+            return;
+        }
+        match (self, source) {
+            (Self::Items(items), Self::Items(rows)) => items.extend_from_slice(&rows[range]),
+            (Self::Items(items), _) => items.extend(range.map(|i| source.get(i))),
+            // Only a page crossing a batch boundary can mix plain and custom rows.
+            (page, _) => {
+                let mut items: Vec<_> = (0..page.len()).map(|i| page.get(i)).collect();
+                items.extend(range.map(|i| source.get(i)));
+                *page = Self::Items(items);
+            }
+        }
+    }
+}
+
+/// The items in a pool in input order, excluding header items.
+#[derive(Clone, Default)]
+pub struct ItemPoolItems(Vec<Arc<ItemPage>>);
+
+impl ItemPoolItems {
+    /// Number of items.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0
+            .last()
+            .map_or(0, |last| (self.0.len() - 1) * ITEM_PAGE_SIZE + last.len())
+    }
+
+    /// Whether there are no items.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Resolves an item by its position in the input.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<Arc<dyn SkimItem>> {
+        (index < self.len()).then(|| self.0[index / ITEM_PAGE_SIZE].get(index % ITEM_PAGE_SIZE))
+    }
+
+    pub(crate) fn with_item<R>(&self, index: usize, f: impl FnOnce(&dyn SkimItem) -> R) -> Option<R> {
+        let page = self.0.get(index / ITEM_PAGE_SIZE)?;
+        let offset = index % ITEM_PAGE_SIZE;
+        (offset < page.len()).then(|| page.with_item(offset, f))
+    }
+
+    /// Iterates over the items in input order.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = Arc<dyn SkimItem>> {
+        self.0.iter().flat_map(|page| (0..page.len()).map(|i| page.get(i)))
+    }
+
+    fn append(&mut self, batch: &ItemPage, mut start: usize) {
+        while start < batch.len() {
+            if self.0.last().is_none_or(|page| page.len() == ITEM_PAGE_SIZE) {
+                let page = match batch {
+                    ItemPage::Items(_) => ItemPage::Items(Vec::new()),
+                    ItemPage::Text(_) => ItemPage::Text(Arc::default()),
+                };
+                self.0.push(Arc::new(page));
+            }
+            // A worker can still own the old partial page.
+            let page = Arc::make_mut(self.0.last_mut().unwrap());
+            let count = (batch.len() - start).min(ITEM_PAGE_SIZE - page.len());
+            page.extend(batch, start..start + count);
+            start += count;
+        }
+    }
+}
 
 /// Thread-safe pool for storing and managing items efficiently
 pub struct ItemPool {
     /// Total number of items in the pool
     length: AtomicUsize,
     /// The main pool of items
-    pool: SpinLock<Vec<Arc<dyn SkimItem>>>,
+    pool: SpinLock<ItemPoolItems>,
     /// Number of items that were taken
     taken: AtomicUsize,
 
@@ -371,7 +521,7 @@ impl Default for ItemPool {
     fn default() -> Self {
         Self {
             length: AtomicUsize::new(0),
-            pool: SpinLock::new(Vec::with_capacity(ITEM_POOL_CAPACITY)),
+            pool: SpinLock::default(),
             taken: AtomicUsize::new(0),
             reserved_items: SpinLock::new(Vec::new()),
             lines_to_reserve: 0,
@@ -392,13 +542,9 @@ impl ItemPool {
     #[must_use]
     pub fn from_options(options: &crate::SkimOptions) -> Self {
         Self {
-            length: AtomicUsize::new(0),
-            pool: SpinLock::new(Vec::with_capacity(ITEM_POOL_CAPACITY)),
-            taken: AtomicUsize::new(0),
-            reserved_items: SpinLock::new(Vec::new()),
             lines_to_reserve: options.header_lines,
             tac: options.tac,
-            items_available: Arc::new(Notify::new()),
+            ..Self::default()
         }
     }
 
@@ -424,6 +570,15 @@ impl ItemPool {
 
     /// Clears the pool and resets its counters. Returns the old non-header items in input order.
     pub fn clear(&self) -> Vec<Arc<dyn SkimItem>> {
+        let old = self.clear_pages();
+        let mut items = Vec::with_capacity(old.len());
+        for page in old.0 {
+            items.extend(Arc::unwrap_or_clone(page).into_items());
+        }
+        items
+    }
+
+    pub(crate) fn clear_pages(&self) -> ItemPoolItems {
         let mut items = self.pool.lock();
         let old = std::mem::take(&mut *items);
         let mut header_items = self.reserved_items.lock();
@@ -449,7 +604,15 @@ impl ItemPool {
     /// # Panics
     ///
     /// Panics if the pool would contain more than `i32::MAX` non-header items.
-    pub fn append(&self, mut items: Vec<Arc<dyn SkimItem>>) -> usize {
+    pub fn append(&self, items: Vec<Arc<dyn SkimItem>>) -> usize {
+        self.append_batch(&items.into())
+    }
+
+    /// Append a reader batch without allocating individual handles for plain lines.
+    ///
+    /// # Panics
+    /// Panics if the pool would contain more than `i32::MAX` non-header items.
+    pub fn append_batch(&self, items: &SkimItemBatch) -> usize {
         let len = items.len();
         trace!("item pool, append {len} items");
         let mut pool = self.pool.lock();
@@ -460,17 +623,8 @@ impl ItemPool {
             len - to_reserve <= i32::MAX as usize - pool.len(),
             "item pool exceeds i32::MAX items"
         );
-        if to_reserve > 0 {
-            // Split items: first part goes to header, rest to main pool
-            let remaining = items.split_off(to_reserve);
-
-            // Header items are always in input order, regardless of tac
-            header_items.extend(items);
-
-            pool.extend(remaining);
-        } else {
-            pool.extend(items);
-        }
+        header_items.extend((0..to_reserve).map(|i| items.0.get(i)));
+        pool.append(&items.0, to_reserve);
         self.length.store(pool.len(), Ordering::SeqCst);
         trace!("item pool, done append {len} items, total: {}", pool.len());
         let new_len = pool.len();
@@ -484,53 +638,57 @@ impl ItemPool {
         new_len
     }
 
-    /// Takes items from the pool, copying new items since last take and releasing lock immediately
+    pub(crate) fn take_indices(&self) -> std::ops::Range<usize> {
+        let pool = self.pool.lock();
+        self.taken.swap(pool.len(), Ordering::SeqCst)..pool.len()
+    }
+
+    pub(crate) fn take_pages(&self) -> (std::ops::Range<usize>, Vec<Arc<ItemPage>>) {
+        let pool = self.pool.lock();
+        let end = pool.len();
+        let start = self.taken.swap(end, Ordering::SeqCst);
+        let pages = if start == end {
+            Vec::new()
+        } else {
+            pool.0[start / ITEM_PAGE_SIZE..].to_vec()
+        };
+        (start..end, pages)
+    }
+
+    /// Clones the item references added since the last take, in reverse order for `--tac`.
     pub fn take(&self) -> Vec<Arc<dyn SkimItem>> {
-        let guard = self.pool.lock();
-        let taken = self.taken.swap(guard.len(), Ordering::SeqCst);
-        // Copy the new items out so we can release the lock immediately
-        let mut items = guard[taken..].to_vec();
+        let (indices, pages) = self.take_pages();
+        let mut items = Vec::with_capacity(indices.len());
+        items.extend(ItemPoolItems(pages).iter().skip(indices.start % ITEM_PAGE_SIZE));
         if self.tac {
             items.reverse();
         }
-        drop(guard); // Explicitly release lock
         items
     }
 
     /// Returns the item at `index` (its position in the input)
     pub fn get(&self, index: usize) -> Option<Arc<dyn SkimItem>> {
-        self.pool.lock().get(index).cloned()
+        self.pool.lock().get(index)
     }
 
     /// Borrows all items with the pool locked. The callback must not access the pool again.
-    pub fn with_items<R>(&self, f: impl FnOnce(&[Arc<dyn SkimItem>]) -> R) -> R {
+    pub fn with_items<R>(&self, f: impl FnOnce(&ItemPoolItems) -> R) -> R {
         f(&self.pool.lock())
     }
 
-    /// Frees the spare capacity of the pool (it grows by doubling while items
-    /// stream in). Call it once all items are read.
+    /// Frees spare capacity not shared with a matcher. Call it when all items are read.
     pub fn shrink_to_fit(&self) {
-        self.pool.lock().shrink_to_fit();
+        let mut pool = self.pool.lock();
+        if let Some(ItemPage::Items(page)) = pool.0.last_mut().and_then(Arc::get_mut) {
+            page.shrink_to_fit();
+        }
+        pool.0.shrink_to_fit();
     }
 
     /// Returns a copy of the reserved header items
     pub fn reserved(&self) -> Vec<Arc<dyn SkimItem>> {
         let guard = self.reserved_items.lock();
         guard.clone()
-    }
-}
-
-/// Guard for accessing a slice of items from the pool
-pub struct ItemPoolGuard<'a, T: Sized + 'a> {
-    guard: SpinLockGuard<'a, Vec<T>>,
-    start: usize,
-}
-
-impl<T: Sized> Deref for ItemPoolGuard<'_, T> {
-    type Target = [T];
-
-    fn deref(&self) -> &[T] {
-        &self.guard[self.start..]
     }
 }
 

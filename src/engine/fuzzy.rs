@@ -117,7 +117,7 @@ impl FuzzyEngineBuilder {
                     CaseMatching::Smart => matcher.smart_case(),
                 };
                 debug!("Initialized SkimV2 algorithm");
-                Box::new(matcher)
+                Box::new(matcher.prepare(&self.query))
             }
             FuzzyAlgorithm::Clangd => {
                 let matcher = ClangdMatcher::default();
@@ -127,10 +127,15 @@ impl FuzzyEngineBuilder {
                     CaseMatching::Smart => matcher.smart_case(),
                 };
                 debug!("Initialized Clangd algorithm");
-                Box::new(matcher)
+                Box::new(matcher.prepare(&self.query))
             }
             #[cfg(feature = "frizbee")]
-            FuzzyAlgorithm::Frizbee => Box::new(FrizbeeMatcher::default().case(self.case).max_typos(max_typos)),
+            FuzzyAlgorithm::Frizbee => Box::new(
+                FrizbeeMatcher::default()
+                    .case(self.case)
+                    .max_typos(max_typos)
+                    .prepare(&self.query),
+            ),
             FuzzyAlgorithm::Fzy => {
                 let matcher = FzyMatcher::default().max_typos(max_typos);
                 let matcher = match self.case {
@@ -139,12 +144,12 @@ impl FuzzyEngineBuilder {
                     CaseMatching::Smart => matcher.smart_case(),
                 };
                 debug!("Initialized Fzy algorithm (max_typos: {max_typos:?})");
-                Box::new(matcher)
+                Box::new(matcher.prepare(&self.query))
             }
             FuzzyAlgorithm::Arinae => {
                 let matcher = ArinaeMatcher::new(self.case, !matches!(self.typos, Typos::Disabled), self.last_match);
                 debug!("Initialized Arinae algorithm");
-                Box::new(matcher)
+                Box::new(matcher.prepare(&self.query))
             }
         };
 

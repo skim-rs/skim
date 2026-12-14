@@ -22,6 +22,18 @@ pub(crate) type MatchIndices = Vec<IndexType>;
 
 /// Trait for fuzzy matching text patterns against choices
 pub trait FuzzyMatcher: Send + Sync {
+    /// Does the work on `needle` that is shared by all haystacks, once.
+    /// Later calls with the same pattern reuse it; other patterns still work.
+    /// A config setter called after `prepare` discards it.
+    /// Default: no-op.
+    #[must_use]
+    fn prepare(self, _needle: &str) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
+
     /// fuzzy match choice with pattern, and return the score & matched indices of characters
     fn fuzzy_indices(&self, choice: &str, pattern: &str) -> Option<(i64, MatchIndices)>;
 
@@ -51,6 +63,7 @@ pub trait FuzzyMatcher: Send + Sync {
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
     use super::*;
+    use crate::CaseMatching;
 
     /// A matcher that only implements `fuzzy_indices`, so it exercises the
     /// default `fuzzy_match` / `fuzzy_match_range` implementations.
@@ -84,6 +97,92 @@ mod tests {
     fn default_fuzzy_match_range_empty_indices_default_to_zero() {
         // Empty pattern yields an empty index list, so begin/end fall back to 0.
         assert_eq!(StubMatcher.fuzzy_match_range("hello", ""), Some((0, 0, 0)));
+    }
+
+    /// A prepared matcher must give the same results as an unprepared one, for
+    /// the prepared needle and for any other pattern.
+    #[test]
+    fn prepare_does_not_change_results() {
+        use crate::fuzzy_matcher::arinae::ArinaeMatcher;
+        use crate::fuzzy_matcher::clangd::ClangdMatcher;
+        use crate::fuzzy_matcher::fzy::FzyMatcher;
+        use crate::fuzzy_matcher::skim::SkimMatcherV2;
+
+        fn check<M: FuzzyMatcher>(name: &str, make: impl Fn() -> M) {
+            for needle in ["Fb", "fb", "héL", ""] {
+                let (plain, prepared) = (make(), make().prepare(needle));
+                for pattern in [needle, "fb", "Fb", "hél"] {
+                    for choice in ["FooBar", "foobar", "héllo", "HÉLLO", "x"] {
+                        assert_eq!(
+                            prepared.fuzzy_indices(choice, pattern),
+                            plain.fuzzy_indices(choice, pattern),
+                            "{name} needle {needle:?} pattern {pattern:?} choice {choice:?}"
+                        );
+                        assert_eq!(
+                            prepared.fuzzy_match_range(choice, pattern),
+                            plain.fuzzy_match_range(choice, pattern),
+                            "{name} needle {needle:?} pattern {pattern:?} choice {choice:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        for case in [CaseMatching::Respect, CaseMatching::Ignore, CaseMatching::Smart] {
+            for typos in [false, true] {
+                check("arinae", || ArinaeMatcher::new(case, typos, false));
+            }
+        }
+        check("skim", || SkimMatcherV2::default().smart_case());
+        check("clangd", || ClangdMatcher::default().smart_case());
+        check("fzy", || FzyMatcher::default().smart_case());
+        check("fzy typos", || FzyMatcher::default().smart_case().max_typos(Some(1)));
+        #[cfg(feature = "frizbee")]
+        for typos in [None, Some(1)] {
+            let make = || {
+                frizbee::FrizbeeMatcher::default()
+                    .case(CaseMatching::Smart)
+                    .max_typos(typos)
+            };
+            check("frizbee", make);
+        }
+    }
+
+    /// A case setter called after `prepare` must apply to the prepared needle.
+    #[test]
+    fn setter_after_prepare_applies() {
+        use crate::fuzzy_matcher::clangd::ClangdMatcher;
+        use crate::fuzzy_matcher::fzy::FzyMatcher;
+        use crate::fuzzy_matcher::skim::SkimMatcherV2;
+
+        assert!(
+            ClangdMatcher::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        assert!(
+            FzyMatcher::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        assert!(
+            SkimMatcherV2::default()
+                .prepare("a")
+                .respect_case()
+                .fuzzy_indices("A", "a")
+                .is_none()
+        );
+        #[cfg(feature = "frizbee")]
+        {
+            let m = frizbee::FrizbeeMatcher::default()
+                .case(CaseMatching::Ignore)
+                .prepare("a");
+            assert!(m.case(CaseMatching::Respect).fuzzy_indices("A", "a").is_none());
+        }
     }
 
     /// Regression test for a fuzzer-found panic (fuzz target `fuzzy_match`).

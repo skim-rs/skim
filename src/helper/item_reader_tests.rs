@@ -43,6 +43,25 @@ fn of_bufread_reads_newline_separated_items() {
 }
 
 #[test]
+fn parallel_reader_preserves_order_past_its_queue_capacity() {
+    use std::fmt::Write as _;
+
+    let padding = "x".repeat(1024);
+    let mut input = String::new();
+    for i in 0..4096 {
+        writeln!(input, "{i:04} {padding}").unwrap();
+    }
+    let reader = SkimItemReader::default().with_thread_pool(Arc::new(ThreadPool::new(2)));
+    let output = drain(reader.of_bufread(Cursor::new(input)));
+    assert!(
+        output
+            .iter()
+            .map(|line| line[..4].parse::<usize>().unwrap())
+            .eq(0..4096)
+    );
+}
+
+#[test]
 fn of_bufread_read0_splits_on_nul() {
     let opt = SkimItemReaderOption::default().read0(true).build();
     let reader = SkimItemReader::new(opt);

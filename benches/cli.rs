@@ -15,7 +15,7 @@ use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{BufWriter, Result, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -26,7 +26,6 @@ use tempfile::NamedTempFile;
 // Constants
 // ---------------------------------------------------------------------------
 
-const DEFAULT_BINARY: &str = "./target/release/sk";
 const DEFAULT_NUM_ITEMS: u64 = 1_000_000;
 const DEFAULT_QUERY: &str = "test";
 /// Prompt string injected via `--prompt` so we can detect first render in the tmux buffer.
@@ -137,7 +136,8 @@ struct GenerateArgs {
 
 #[derive(clap::Args, Debug)]
 struct RunArgs {
-    /// One or more paths to binaries (default: ./target/release/sk).
+    /// One or more paths to binaries (default: HEAD).
+    /// `HEAD` is an alias for `<cargo target dir>/release/sk`.
     /// When multiple are given they run in round-robin and the first is used
     /// as the baseline for +/- comparisons.
     #[arg(value_name = "BINARY_PATH", default_value = "")]
@@ -750,30 +750,40 @@ fn aggregate(results: &[RunResult]) -> AggResult {
     }
 }
 
+/// Cargo's target dir, honouring `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`
+/// and `.cargo/config.toml`. Falls back to `$PWD/target`.
+fn cargo_target_dir() -> PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    Command::new(cargo)
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .and_then(|v| v["target_directory"].as_str().map(PathBuf::from))
+        .or_else(|| std::env::current_dir().ok().map(|cwd| cwd.join("target")))
+        .unwrap_or_else(|| PathBuf::from("target"))
+}
+
 // ---------------------------------------------------------------------------
 // Binary display name
 // ---------------------------------------------------------------------------
 
 /// Return a human-readable `"<name> <version>"` label for a binary.
 ///
-/// * If the resolved path lives under `$PWD/target/` the version is `HEAD`.
+/// * If the resolved path lives under the cargo target dir the version is `HEAD`.
 /// * Otherwise `binary --version` is executed; its first line is parsed:
 ///   the executable name is stripped from the front (if present), then
 ///   everything up to the first whitespace is taken as the version token.
-fn binary_display_name(binary_path: &str) -> String {
+fn binary_display_name(binary_path: &str, target_dir: &Path) -> String {
     let exe_name = Path::new(binary_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(binary_path)
         .to_owned();
 
-    // Binaries built locally (in $PWD/target/) are labelled as HEAD.
-    let in_target = std::env::current_dir()
-        .ok()
-        .map(|cwd| Path::new(binary_path).starts_with(cwd.join("target")))
-        .unwrap_or(false);
-
-    if in_target {
+    // Binaries built locally (in the cargo target dir) are labelled as HEAD.
+    if Path::new(binary_path).starts_with(target_dir) {
         return format!("{} HEAD", exe_name);
     }
 
@@ -1593,9 +1603,15 @@ fn main() -> Result<()> {
         Subcommand::Run(ref r) => r,
     };
 
+    let target_dir = cargo_target_dir();
     let mut binaries = run_args.binaries.clone();
     if binaries.is_empty() || (binaries.len() == 1 && binaries[0].is_empty()) {
-        binaries = vec![DEFAULT_BINARY.to_owned()];
+        binaries = vec!["HEAD".to_owned()];
+    }
+    for binary in &mut binaries {
+        if binary == "HEAD" {
+            *binary = target_dir.join("release/sk").to_string_lossy().into_owned();
+        }
     }
 
     // Resolve every binary to an absolute path, the same as replacing
@@ -1611,7 +1627,7 @@ fn main() -> Result<()> {
     }
 
     // Compute a human-readable display name for each binary once, up front.
-    let display_names: Vec<String> = binaries.iter().map(|b| binary_display_name(b)).collect();
+    let display_names: Vec<String> = binaries.iter().map(|b| binary_display_name(b, &target_dir)).collect();
 
     // ---- prepare input data -----------------------------------------------
     let (tmp_file_path, _tmp_file_handle, num_items) = if let Some(ref path) = run_args.file {

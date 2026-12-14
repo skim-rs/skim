@@ -28,7 +28,7 @@ impl CommandCollector for BasicCmdCollector {
             batch.push(Arc::from(item) as Arc<dyn SkimItem>);
         }
         if !batch.is_empty() {
-            tx.send(batch).unwrap();
+            tx.send(batch.into()).unwrap();
         }
 
         (rx, tx_interrupt)

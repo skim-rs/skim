@@ -1,6 +1,5 @@
 //! Helper utilities for converting input sources into skim item streams.
 
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
@@ -16,9 +15,9 @@ const PARALLEL_READ_BUF_SIZE: usize = 256 * 1024;
 use regex::Regex;
 
 use crate::field::FieldRange;
-use crate::helper::item::DefaultSkimItem;
+use crate::helper::item::{DefaultSkimItem, TextPage};
 use crate::reader::CommandCollector;
-use crate::{SkimItem, SkimItemReceiver, SkimItemSender, SkimOptions};
+use crate::{SkimItem, SkimItemBatch, SkimItemReceiver, SkimItemSender, SkimOptions};
 
 const DELIMITER_STR: &str = r"[\t\n ]+";
 const READ_BUFFER_SIZE: usize = 1024;
@@ -273,17 +272,11 @@ impl SkimItemReader {
     ///
     /// Pipeline:
     ///
-    /// 1. **I/O thread** (dedicated) — reads large byte chunks (~256 KB) from
-    ///    `source`, splitting on line boundaries, and sends them tagged with
-    ///    monotonic sequence numbers into a bounded channel.
-    /// 2. **Bounded dispatcher** — submits chunk jobs to the pool while a token
-    ///    limit bounds queued and running work. It stops draining the input
-    ///    channel when that limit is reached, which applies back-pressure to I/O.
-    /// 3. **Pool jobs** — parse lines, validate UTF-8, apply ANSI stripping and
-    ///    field transforms, and create `DefaultSkimItem` + `Arc` per line.
-    /// 4. **Reorder thread** (dedicated) — collects `(seq, items)` from workers
-    ///    and emits them in sequence order so downstream index assignment
-    ///    and `--tac` behaviour are correct.
+    /// 1. **I/O thread** — reads chunks (~256 KB), splitting on line boundaries.
+    /// 2. **Dispatcher** — queues a reply channel for each chunk before submitting the job.
+    ///    The bounded queue limits in-flight jobs even if an early chunk is slow.
+    /// 3. **Pool jobs** — parse chunks independently. Each reply channel holds one result.
+    /// 4. **Forwarder** — reads the replies in input order and sends them to the consumer.
     ///
     /// When `child` is `Some`, a **killer thread** is also spawned.  It waits
     /// on `rx_interrupt` and kills the child process on request (or when the
@@ -298,50 +291,44 @@ impl SkimItemReader {
         child: Option<Child>,
         components_to_stop: &Arc<AtomicUsize>,
     ) -> (SkimItemReceiver, crate::prelude::Sender<i32>) {
-        let (tx_item, rx_item): (SkimItemSender, SkimItemReceiver) = kanal::bounded(1024 * 1024);
-        let option = self.option.clone();
+        let option = Arc::clone(&self.option);
         let pool = Arc::clone(&self.thread_pool);
+        let capacity = pool.num_threads() * 4;
+        let (tx_item, rx_item): (SkimItemSender, SkimItemReceiver) = kanal::bounded(capacity);
+        let (tx_chunks, rx_chunks) = kanal::bounded(capacity);
+        let (tx_ordered, rx_ordered) = kanal::bounded(capacity);
+        Self::spawn_io_reader(source, tx_chunks, option.line_ending);
 
-        let num_threads = pool.num_threads();
-        let (tx_chunks, rx_chunks) = kanal::bounded::<(usize, Vec<u8>)>(num_threads * 4);
-        let (tx_results, rx_results) = kanal::bounded::<(usize, Vec<Arc<dyn SkimItem>>)>(num_threads * 4);
-
-        let line_ending = option.line_ending;
-
-        // Stage 1: I/O thread.
-        Self::spawn_io_reader(source, tx_chunks, line_ending);
-
-        // Stage 2: dispatch at most a fixed number of queued or running jobs.
-        // A worker returns its token only after it sends the parsed result.
-        let max_in_flight = num_threads * 4;
-        let (tx_permits, rx_permits) = std::sync::mpsc::sync_channel(max_in_flight);
-        for _ in 0..max_in_flight {
-            tx_permits.send(()).expect("permit receiver is alive");
-        }
         thread::spawn(move || {
-            while let Ok((seq, chunk)) = rx_chunks.recv() {
-                if rx_permits.recv().is_err() {
+            while let Ok(chunk) = rx_chunks.recv() {
+                let (tx, rx) = kanal::bounded(1);
+                if tx_ordered.send(rx).is_err() {
                     break;
                 }
-                let tx = tx_results.clone();
-                let return_permit = tx_permits.clone();
-                let opt = option.clone();
+                let opt = Arc::clone(&option);
                 pool.spawn(move || {
-                    let result = Self::process_chunk(seq, &chunk, &opt);
-                    let _ = tx.send(result);
-                    let _ = return_permit.send(());
+                    let _ = tx.send(Self::process_chunk(&chunk, &opt));
                 });
             }
         });
 
-        // A zero-capacity channel used as a completion signal: the reorder
-        // thread drops its sender when it exits, closing the channel.  The
-        // killer thread waits on either this signal (natural EOF) or on the
+        // Completion signal: the forwarder sends one message if the consumer
+        // went away (cancellation), then drops its sender, closing the channel
+        // (natural EOF). The killer thread waits on this signal or on the
         // external interrupt (early termination request).
-        let (tx_pipeline_done, rx_pipeline_done) = kanal::bounded::<()>(0);
+        let (tx_pipeline_done, rx_pipeline_done) = kanal::bounded::<()>(1);
 
-        // Stage 4: reorder thread.
-        Self::spawn_reorder_thread(rx_results, tx_item.clone(), tx_pipeline_done);
+        thread::spawn(move || {
+            while let Ok(reply) = rx_ordered.recv() {
+                if let Ok(batch) = reply.recv()
+                    && tx_item.send(batch).is_err()
+                {
+                    let _ = tx_pipeline_done.send(());
+                    break;
+                }
+            }
+            drop(tx_pipeline_done);
+        });
 
         // Killer thread: exits when the pipeline drains naturally (child process
         // reached EOF) OR when it receives an explicit interrupt signal.
@@ -367,9 +354,16 @@ impl SkimItemReader {
                     }
                     break;
                 }
-                // Channel closed = reorder thread exited = pipeline drained.
+                // The forwarder closed the channel after draining the pipeline.
                 match rx_pipeline_done.recv_timeout(std::time::Duration::from_millis(1)) {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        // Downstream cancelled: the child may still run, so kill it before reaping.
+                        if let Some(mut c) = child {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                        }
+                        break;
+                    }
                     Err(kanal::ReceiveErrorTimeout::Closed | kanal::ReceiveErrorTimeout::SendClosed) => {
                         // Natural EOF: child already exited; just reap if present.
                         if let Some(mut c) = child {
@@ -392,17 +386,12 @@ impl SkimItemReader {
 
     /// Stage 1 of the parallel reader: reads large byte chunks from `source`,
     /// splitting on line boundaries, and sends them to workers.
-    fn spawn_io_reader(
-        source: impl BufRead + Send + 'static,
-        tx_chunks: kanal::Sender<(usize, Vec<u8>)>,
-        line_ending: u8,
-    ) {
+    fn spawn_io_reader(source: impl BufRead + Send + 'static, tx_chunks: kanal::Sender<Vec<u8>>, line_ending: u8) {
         thread::spawn(move || {
             debug!("parallel reader: I/O thread start");
 
             let mut source = source;
             let mut leftover: Vec<u8> = Vec::new();
-            let mut seq = 0usize;
             let mut read_buf = vec![0u8; PARALLEL_READ_BUF_SIZE];
 
             loop {
@@ -410,7 +399,7 @@ impl SkimItemReader {
                     Ok(0) => {
                         // EOF — flush any remaining leftover as the final chunk.
                         if !leftover.is_empty() {
-                            let _ = tx_chunks.send((seq, std::mem::take(&mut leftover)));
+                            let _ = tx_chunks.send(leftover);
                         }
                         break;
                     }
@@ -419,7 +408,7 @@ impl SkimItemReader {
                     Err(_) => {
                         // Flush any accumulated data before exiting on error.
                         if !leftover.is_empty() {
-                            let _ = tx_chunks.send((seq, std::mem::take(&mut leftover)));
+                            let _ = tx_chunks.send(leftover);
                         }
                         break;
                     }
@@ -440,23 +429,21 @@ impl SkimItemReader {
                     leftover = data[last_nl + 1..].to_vec();
                     let mut chunk = data;
                     chunk.truncate(last_nl + 1);
-                    if tx_chunks.send((seq, chunk)).is_err() {
+                    if tx_chunks.send(chunk).is_err() {
                         break;
                     }
-                    seq += 1;
                 } else {
                     // No newline at all — accumulate for the next read.
                     leftover = data;
                 }
             }
 
-            debug!("parallel reader: I/O thread stop (sent {seq} chunks)");
+            debug!("parallel reader: I/O thread stop");
         });
     }
 
-    /// Parses a raw byte chunk into a tagged batch of items.
-    fn process_chunk(seq: usize, chunk: &[u8], opt: &SkimItemReaderOption) -> (usize, Vec<Arc<dyn SkimItem>>) {
-        let mut items = Vec::new();
+    /// Parses a raw byte chunk into a batch of items.
+    fn process_chunk(chunk: &[u8], opt: &SkimItemReaderOption) -> SkimItemBatch {
         let line_ending = opt.line_ending;
 
         // Chunks produced by the I/O thread end with the line-ending delimiter
@@ -470,12 +457,22 @@ impl SkimItemReader {
             chunk
         };
 
-        for line_bytes in chunk_trimmed.split(|&b: &u8| b == line_ending) {
-            // Strip optional \r for \r\n endings.
-            let line_bytes: &[u8] = line_bytes.strip_suffix(b"\r").unwrap_or(line_bytes);
-            let Ok(line) = std::str::from_utf8(line_bytes) else {
-                continue;
-            };
+        let lines = chunk_trimmed
+            .split(|&b| b == line_ending)
+            .filter_map(|bytes| std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes)).ok());
+        if u32::try_from(chunk_trimmed.len()).is_ok()
+            && opt.transform_fields.is_empty()
+            && opt.matching_fields.is_empty()
+            && opt.hidden_fields.is_empty()
+            && opt.disable_pattern.is_none()
+            && memchr::memchr(b'\x1b', chunk_trimmed).is_none()
+            && (line_ending == 0 || memchr::memchr(0, chunk_trimmed).is_none())
+        {
+            return SkimItemBatch::plain(TextPage::from_lines(lines, chunk_trimmed.len()));
+        }
+
+        let mut items = Vec::new();
+        for line in lines {
             let mut item = DefaultSkimItem::new(
                 line,
                 opt.use_ansi_color,
@@ -490,44 +487,7 @@ impl SkimItemReader {
             items.push(Arc::new(item) as Arc<dyn SkimItem>);
         }
 
-        (seq, items)
-    }
-
-    /// Stage 4: receives item batches from workers and emits them through the
-    /// downstream channel in the original sequence order.  Drops
-    /// `tx_pipeline_done` on exit to signal the killer thread that the
-    /// pipeline has drained naturally.
-    fn spawn_reorder_thread(
-        rx_results: kanal::Receiver<(usize, Vec<Arc<dyn SkimItem>>)>,
-        tx_item: SkimItemSender,
-        tx_pipeline_done: kanal::Sender<()>,
-    ) {
-        thread::spawn(move || {
-            debug!("parallel reader: reorder thread start");
-            let mut expected = 0usize;
-            let mut pending: BTreeMap<usize, Vec<Arc<dyn SkimItem>>> = BTreeMap::new();
-
-            while let Ok((seq, items)) = rx_results.recv() {
-                pending.insert(seq, items);
-                // Flush consecutive batches starting from the expected seq.
-                while let Some(batch) = pending.remove(&expected) {
-                    if tx_item.send(batch).is_err() {
-                        return;
-                    }
-                    expected += 1;
-                }
-            }
-            // Drain anything left (shouldn't normally happen).
-            while let Some((&seq, _)) = pending.first_key_value() {
-                if pending.remove(&seq).is_some_and(|batch| tx_item.send(batch).is_err()) {
-                    return;
-                }
-            }
-            // Dropping tx_pipeline_done closes the channel, waking the killer
-            // thread so it can decrement components_to_stop.
-            drop(tx_pipeline_done);
-            debug!("parallel reader: reorder thread stop");
-        });
+        items.into()
     }
 }
 

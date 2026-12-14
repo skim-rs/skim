@@ -153,9 +153,6 @@ fn test_ansi_matching_and_display() {
     // text() should return stripped text for matching
     assert_eq!(item.text(), "green text");
 
-    // Verify we have ANSI info
-    assert!(item.ansi_info().is_some());
-
     // Create a match context as if we matched "text" (positions 6-10 in stripped string)
     let context = DisplayContext {
         score: 100,
@@ -166,6 +163,14 @@ fn test_ansi_matching_and_display() {
 
     // display() should map the match positions back to the original ANSI text
     let line = item.display(context);
+
+    let ansi = item.metadata.as_ref().unwrap().ansi.as_ref().unwrap();
+    assert!(
+        ansi.positions.get().is_none(),
+        "display must not build the position map"
+    );
+    assert_eq!(item.ansi_info(), Some(&strip_ansi(input).1));
+    assert!(ansi.positions.get().is_some());
 
     // The line should have the original ANSI codes intact
     // We can't easily verify the exact ANSI codes in the output, but we can check
@@ -235,6 +240,7 @@ fn test_text_returns_stripped() {
         &[],
         &delimiter,
     );
+    assert!(item_no_ansi.ansi_info().is_none());
     assert_eq!(
         item_no_ansi.text(),
         "?[31mred?[0m",
