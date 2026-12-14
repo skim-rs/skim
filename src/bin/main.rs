@@ -149,6 +149,7 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
     //------------------------------------------------------------------------------
     // output
 
+    let mut filtered = None;
     let Some(result) = check_and_run_popup(&opts).unwrap_or_else(|| {
         // read from pipe or command
         let rx_item = if io::stdin().is_terminal() || (opts.interactive && opts.cmd.is_some()) {
@@ -157,7 +158,13 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
             let rx_item = cmd_collector.borrow().of_bufread(BufReader::new(std::io::stdin()));
             Some(rx_item)
         };
-        Skim::run_with(opts, rx_item).ok()
+        // A custom format can reference the entire selection with {+}.
+        let write_matches = opts.filter.is_some() && opts.output_format.is_none();
+        let mut skim = Skim::run_until_exit(opts, rx_item).ok()?;
+        if write_matches {
+            filtered = Some(std::mem::take(&mut skim.app_mut().item_list));
+        }
+        Some(skim.output())
     }) else {
         return Ok(135);
     };
@@ -169,12 +176,18 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
 
     // Output — use a large BufWriter to batch all writes into a few syscalls
     // instead of one syscall per item (Rust's default LineWriter flushes on \n).
-    {
+    let empty = {
         let stdout = io::stdout();
         let mut out = BufWriter::with_capacity(1 << 20, stdout.lock());
         result.write_output(&mut out, &bin_options)?;
+        let empty = if let Some(matches) = filtered {
+            bin_options.write_matches(&mut out, &matches)? == 0
+        } else {
+            result.selected_items.is_empty()
+        };
         out.flush()?;
-    }
+        empty
+    };
 
     //------------------------------------------------------------------------------
     // write the history with latest item
@@ -188,7 +201,7 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         write_history_to_file(&cmd_history, &result.cmd, limit, &file)?;
     }
 
-    Ok(i32::from(result.selected_items.is_empty()))
+    Ok(i32::from(empty))
 }
 
 fn write_history_to_file(

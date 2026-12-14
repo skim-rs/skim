@@ -22,13 +22,13 @@ fn prepare(file: &str, opt_builder: &mut SkimOptionsBuilder) -> (SkimOptions, Sk
     let mut chunk = Vec::new();
     for line in lines {
         if chunk_size >= CHUNK_SIZE {
-            tx.send(chunk).unwrap();
+            tx.send(chunk.into()).unwrap();
             chunk_size = 0;
             chunk = Vec::new();
         }
         chunk.push(Arc::new(DefaultSkimItem::from(line)) as Arc<dyn SkimItem>);
     }
-    tx.send(chunk).unwrap();
+    tx.send(chunk.into()).unwrap();
     (opts, rx)
 }
 

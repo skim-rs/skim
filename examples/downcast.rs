@@ -28,11 +28,14 @@ fn main() {
 
     let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
 
-    tx.send(vec![
-        Arc::new(Item { text: "a".into() }) as Arc<dyn SkimItem>,
-        Arc::new(Item { text: "b".into() }) as Arc<dyn SkimItem>,
-        Arc::new(Item { text: "c".into() }) as Arc<dyn SkimItem>,
-    ])
+    tx.send(
+        vec![
+            Arc::new(Item { text: "a".into() }) as Arc<dyn SkimItem>,
+            Arc::new(Item { text: "b".into() }) as Arc<dyn SkimItem>,
+            Arc::new(Item { text: "c".into() }) as Arc<dyn SkimItem>,
+        ]
+        .into(),
+    )
     .unwrap();
 
     drop(tx);

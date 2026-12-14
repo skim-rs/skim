@@ -102,19 +102,7 @@ impl SkimOutput {
         }
 
         for item in &self.selected_items {
-            if opts.strip_ansi {
-                write!(
-                    out,
-                    "{}{}",
-                    crate::helper::item::strip_ansi_text(&item.output()),
-                    opts.output_ending
-                )?;
-            } else {
-                write!(out, "{}{}", item.output(), opts.output_ending)?;
-            }
-            if opts.print_score {
-                write!(out, "{}{}", item.score, opts.output_ending)?;
-            }
+            opts.write_item(out, item.item.as_ref(), item.score)?;
         }
 
         Ok(())
@@ -142,6 +130,40 @@ pub struct BinOptions {
 }
 
 impl BinOptions {
+    fn write_item(&self, out: &mut impl Write, item: &dyn crate::SkimItem, score: i32) -> io::Result<()> {
+        if self.strip_ansi {
+            write!(
+                out,
+                "{}{}",
+                crate::helper::item::strip_ansi_text(&item.output()),
+                self.output_ending
+            )?;
+        } else {
+            write!(out, "{}{}", item.output(), self.output_ending)?;
+        }
+        if self.print_score {
+            write!(out, "{}{}", score, self.output_ending)?;
+        }
+        Ok(())
+    }
+
+    /// Write enabled filter matches in display order, without a custom output format.
+    /// Returns the number of items written.
+    ///
+    /// # Errors
+    /// Returns the first output error.
+    pub fn write_matches(&self, out: &mut impl Write, matches: &crate::tui::item_list::ItemList) -> io::Result<usize> {
+        let mut written = 0;
+        matches.try_for_each(|item, score| -> io::Result<()> {
+            if !item.disabled() {
+                self.write_item(out, item, score)?;
+                written += 1;
+            }
+            Ok(())
+        })?;
+        Ok(written)
+    }
+
     /// Build the output options from the parsed [`SkimOptions`].
     #[must_use]
     pub fn from_opts(opts: &SkimOptions) -> Self {

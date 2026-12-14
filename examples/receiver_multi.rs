@@ -10,7 +10,7 @@ fn main() {
     for num in 1..=8 {
         batch.push(Arc::new(format!("Option {num}")) as Arc<dyn SkimItem>);
     }
-    sender.send(batch).unwrap();
+    sender.send(batch.into()).unwrap();
     drop(sender); // bug replicates even without this
 
     let _ = Skim::run_with(

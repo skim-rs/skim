@@ -1,9 +1,16 @@
 # Breaking changes: shared item pages
 
+- `SkimItemSender` and `SkimItemReceiver` now carry `SkimItemBatch`. To send a
+  vector of custom items, change `sender.send(items)` to `sender.send(items.into())`.
+  Iterate a received batch by value, or pass it to `ItemPool::append_batch`.
+  Plain input from `SkimItemReader` no longer needs a heap allocation per line.
+
 - `ItemPool::with_items()` passes an `&ItemPoolItems` instead of a slice. Use
   `items.get(index)` for indexed access and `items.iter()` to iterate in input
-  order. Use `items.iter().cloned().collect::<Vec<_>>()` only if you need a
-  contiguous vector. The pool is still locked during the callback.
+  order. Both now yield owned `Arc<dyn SkimItem>` values, not references to
+  them. Remove `.cloned()`. Plain `DefaultSkimItem` lines from the reader share
+  their text. Resolving a line creates a new handle, so use the item index
+  rather than pointer identity. The pool is still locked during the callback.
 - The unused `ItemPoolGuard` type is removed. `ItemPool::take()` and
   `ItemPool::clear()` still return vectors in the same order as before.
 

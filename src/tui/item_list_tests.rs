@@ -245,7 +245,9 @@ fn jump_to_last_fits_the_viewport() {
 
 fn processed(pool: Arc<ItemPool>, indices: &[i32]) -> ProcessedItems {
     ProcessedItems {
-        items: Arc::new(indices.iter().map(|&index| entry(index, 0)).collect()),
+        items: Arc::new(MatchList::Custom(
+            indices.iter().map(|&index| entry(index, 0)).collect(),
+        )),
         pool,
         prepended: 0,
         generation: 0,

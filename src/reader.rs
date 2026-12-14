@@ -6,7 +6,7 @@ use crate::options::SkimOptions;
 use crate::prelude::{Sender, SkimItemReader};
 use crate::spinlock::SpinLock;
 use crate::thread_pool::ThreadPool;
-use crate::{SkimItem, SkimItemReceiver};
+use crate::{SkimItem, SkimItemBatch, SkimItemReceiver};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -144,8 +144,9 @@ impl Reader {
         );
 
         let components_to_stop_clone = components_to_stop.clone();
-        let (tx_interrupt, collector_handle) =
-            collect_items(components_to_stop_clone, rx_item, move |items| _ = app_tx.send(items));
+        let (tx_interrupt, collector_handle) = collect_items(components_to_stop_clone, rx_item, move |items| {
+            _ = app_tx.send(items.into_iter().collect());
+        });
 
         ReaderControl {
             tx_interrupt,
@@ -173,7 +174,7 @@ impl Reader {
 
         let components_to_stop_clone = components_to_stop.clone();
         let (tx_interrupt, collector_handle) = collect_items(components_to_stop_clone, rx_item, move |items| {
-            item_pool.append(items);
+            item_pool.append_batch(&items);
         });
         debug!("collect: started ({components_to_stop:?} components)");
 
@@ -202,7 +203,7 @@ fn collect_items<F>(
     callback: F,
 ) -> (Sender<i32>, JoinHandle<()>)
 where
-    F: Fn(Vec<Arc<dyn SkimItem>>) + Send + 'static,
+    F: Fn(SkimItemBatch) + Send + 'static,
 {
     let (tx_interrupt, rx_interrupt) = crate::prelude::bounded(8);
 

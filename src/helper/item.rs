@@ -7,7 +7,7 @@ use ansi_to_tui::IntoText;
 use ratatui::text::{Line, Span};
 use regex::Regex;
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 //------------------------------------------------------------------------------
 /// An item will store everything that one line input will need to be operated and displayed.
@@ -23,10 +23,83 @@ use std::sync::OnceLock;
 #[derive(Debug)]
 pub struct DefaultSkimItem {
     /// The text that will be shown on screen.
-    text: Box<str>,
+    text: ItemText,
 
     /// Metadata containing miscellaneous fields when special options are used
     metadata: Option<Box<DefaultSkimItemMetadata>>,
+}
+
+enum ItemText {
+    Owned(Box<str>),
+    Pooled(Arc<TextPage>, usize),
+}
+
+impl std::ops::Deref for ItemText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Owned(text) => text,
+            Self::Pooled(page, index) => &page.text[page.offset(*index)..page.offset(*index + 1)],
+        }
+    }
+}
+
+impl std::fmt::Debug for ItemText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+/// Store the UTF-8 bytes together and one end offset per line.
+#[derive(Clone, Default)]
+pub(crate) struct TextPage {
+    text: String,
+    ends: Vec<u32>,
+}
+
+impl TextPage {
+    fn offset(&self, index: usize) -> usize {
+        if index == 0 { 0 } else { self.ends[index - 1] as usize }
+    }
+
+    pub(crate) fn from_lines<'a>(lines: impl Iterator<Item = &'a str>, bytes: usize) -> Self {
+        let mut text = String::with_capacity(bytes);
+        let mut ends = Vec::new();
+        for line in lines {
+            text.push_str(line);
+            ends.push(u32::try_from(text.len()).expect("reader chunk fits in u32"));
+        }
+        Self { text, ends }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// Keep the original items if combining large chunks would overflow an offset.
+    pub(crate) fn try_extend(&mut self, source: &Self, range: std::ops::Range<usize>) -> bool {
+        let start = source.offset(range.start);
+        let text = &source.text[start..source.offset(range.end)];
+        let base = self.text.len();
+        if base > u32::MAX as usize - text.len() {
+            return false;
+        }
+        self.text.push_str(text);
+        self.ends.extend(
+            source.ends[range]
+                .iter()
+                .map(|end| u32::try_from(base + (*end as usize - start)).expect("checked page size")),
+        );
+        true
+    }
+
+    pub(crate) fn item(self: &Arc<Self>, index: usize) -> DefaultSkimItem {
+        DefaultSkimItem {
+            text: ItemText::Pooled(Arc::clone(self), index),
+            metadata: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -163,7 +236,7 @@ impl DefaultSkimItem {
         });
 
         DefaultSkimItem {
-            text: temp_text,
+            text: ItemText::Owned(temp_text),
             metadata,
         }
     }
@@ -251,7 +324,7 @@ impl DefaultSkimItem {
 impl From<String> for DefaultSkimItem {
     fn from(value: String) -> Self {
         Self {
-            text: Box::from(value),
+            text: ItemText::Owned(value.into_boxed_str()),
             metadata: None,
         }
     }

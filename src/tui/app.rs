@@ -170,7 +170,7 @@ pub struct App {
     memory_released: bool,
     /// The last item that had focus, tracked so the `focus` event fires only
     /// when the focused item actually changes on cursor movement.
-    last_focused: Option<Arc<dyn SkimItem>>,
+    last_focused: Option<MatchedItem>,
 }
 
 impl Widget for &mut App {
@@ -474,18 +474,13 @@ impl App {
     /// Returns a `focus` event if the focused item changed since the last call,
     /// updating the tracked item. Used by [`Self::on_selection_changed`].
     fn take_focus_event(&mut self) -> Option<Event> {
-        let focused = self.item_list.selected().map(|m| m.item);
-        let changed = match (&self.last_focused, &focused) {
-            (Some(prev), Some(curr)) => !Arc::ptr_eq(prev, curr),
-            (None, None) => false,
-            _ => true,
-        };
-        if changed {
-            self.last_focused = focused;
-            Some(Event::Key(SkimEvent::Focus.into()))
-        } else {
-            None
+        // Resolving the same packed line twice gives two different Arc handles.
+        let focused = self.item_list.selected();
+        if self.last_focused == focused {
+            return None;
         }
+        self.last_focused = focused;
+        Some(Event::Key(SkimEvent::Focus.into()))
     }
 
     /// Polls the async reader/matcher state and returns any newly-due
@@ -1457,7 +1452,7 @@ impl App {
             items.retain(|item| !item.disabled());
             items
         } else if self.options.multi && !self.item_list.selection.is_empty() {
-            self.item_list.selection.clone().into_iter().collect()
+            self.item_list.selection.iter().cloned().collect()
         } else if let Some(sel) = self.item_list.selected() {
             vec![sel]
         } else {

@@ -15,9 +15,9 @@ const PARALLEL_READ_BUF_SIZE: usize = 256 * 1024;
 use regex::Regex;
 
 use crate::field::FieldRange;
-use crate::helper::item::DefaultSkimItem;
+use crate::helper::item::{DefaultSkimItem, TextPage};
 use crate::reader::CommandCollector;
-use crate::{SkimItem, SkimItemReceiver, SkimItemSender, SkimOptions};
+use crate::{SkimItem, SkimItemBatch, SkimItemReceiver, SkimItemSender, SkimOptions};
 
 const DELIMITER_STR: &str = r"[\t\n ]+";
 const READ_BUFFER_SIZE: usize = 1024;
@@ -435,8 +435,7 @@ impl SkimItemReader {
     }
 
     /// Parses a raw byte chunk into a batch of items.
-    fn process_chunk(chunk: &[u8], opt: &SkimItemReaderOption) -> Vec<Arc<dyn SkimItem>> {
-        let mut items = Vec::new();
+    fn process_chunk(chunk: &[u8], opt: &SkimItemReaderOption) -> SkimItemBatch {
         let line_ending = opt.line_ending;
 
         // Chunks produced by the I/O thread end with the line-ending delimiter
@@ -450,12 +449,22 @@ impl SkimItemReader {
             chunk
         };
 
-        for line_bytes in chunk_trimmed.split(|&b: &u8| b == line_ending) {
-            // Strip optional \r for \r\n endings.
-            let line_bytes: &[u8] = line_bytes.strip_suffix(b"\r").unwrap_or(line_bytes);
-            let Ok(line) = std::str::from_utf8(line_bytes) else {
-                continue;
-            };
+        let lines = chunk_trimmed
+            .split(|&b| b == line_ending)
+            .filter_map(|bytes| std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes)).ok());
+        if u32::try_from(chunk_trimmed.len()).is_ok()
+            && opt.transform_fields.is_empty()
+            && opt.matching_fields.is_empty()
+            && opt.hidden_fields.is_empty()
+            && opt.disable_pattern.is_none()
+            && memchr::memchr(b'\x1b', chunk_trimmed).is_none()
+            && (line_ending == 0 || memchr::memchr(0, chunk_trimmed).is_none())
+        {
+            return SkimItemBatch::plain(TextPage::from_lines(lines, chunk_trimmed.len()));
+        }
+
+        let mut items = Vec::new();
+        for line in lines {
             let mut item = DefaultSkimItem::new(
                 line,
                 opt.use_ansi_color,
@@ -470,7 +479,7 @@ impl SkimItemReader {
             items.push(Arc::new(item) as Arc<dyn SkimItem>);
         }
 
-        items
+        items.into()
     }
 }
 

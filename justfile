@@ -32,7 +32,7 @@ test target="":
     # Each e2e test creates and tears down its own Zellij session, so there is
     # no shared multiplexer session to clean up here.
 
-bench-plot bins="./target/release/sk sk fzf":
+bench-plot bins="HEAD sk fzf":
     #!/usr/bin/env bash
 
     set -euo pipefail
@@ -60,7 +60,63 @@ bench-plot bins="./target/release/sk sk fzf":
         cargo bench --bench cli -- run {{ bins }} -f "$p" --runs 10 --stable-secs "$(( 3 * $n / 10000000 )).5" --json  >> /tmp/bench.json
     done
 
+    [ -f "benches/fixtures/chromium.txt" ] || {{ just_executable() }} bench-corpora
+    for f in "chromium" "linux" "cjk"; do
+      cargo bench --bench cli -- run {{ bins }} -f "benches/fixtures/$f.txt" --runs 10 --stable-secs 3 --json  >> /tmp/bench.json
+    done
+
     cargo bench --bench cli -- plot -i /tmp/bench.json
+
+# fzf does not publish its own corpora.
+# Only git trees are fetched (no blobs), at pinned commits so runs stay comparable.
+# - chromium.txt: Chromium src + public DEPS submodules (~1.43M lines), fzf's main corpus
+#   (its 'linux' selectivity: 12.88% here vs 12.79% in fzf's notes)
+# - linux.txt: Linux v7.3 source tree (~90K lines)
+# - cjk.txt: Chinese repos whose paths are natively Chinese (~62K lines, ~97% non-ASCII)
+# Rebuild real-world path corpora into benches/fixtures/
+bench-corpora:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$PWD/benches/fixtures"
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    # list <url> <sha> [prefix] [subs]: print the files of one repo at <sha>, prefixed with [prefix];
+    # with `subs`, also save its .gitmodules and submodule commits to $tmp
+    list() {
+        local d; d=$(mktemp -d -p "$tmp")
+        git init -q --bare "$d"
+        git -C "$d" fetch -q --filter=blob:none --depth 1 "$1" "$2" || { echo "skip $1" >&2; return 0; }
+        git -C "$d" -c core.quotePath=false ls-tree -r "$2" | awk -F'\t' -v p="${3:-}" '$1 !~ / commit / {print p $2}'
+        if [ "${4:-}" = subs ]; then
+            git -C "$d" show "$2:.gitmodules" > "$tmp/gitmodules"
+            git -C "$d" ls-tree -r "$2" | awk '$2=="commit" {print $3, $4}' > "$tmp/subs"
+        fi
+    }
+    export -f list; export tmp GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+
+    list https://github.com/torvalds/linux c03c1a14507dfaf8b856c2608f9ac216021fc222 > "$out/linux.txt"
+
+    while read -r sha repo; do
+        list "https://github.com/$repo" "$sha" "${repo#*/}/"
+    done > "$out/cjk.txt" <<'REPOS'
+    ee2403d24dbe85fb33444133bb9ab98be5ea2f67 PKUanonym/REKCARC-TSC-UHT
+    4a6d6f2088825f132521d848c2ea86cf9c9a7620 garychowcmu/daizhigev20
+    7924c2821c364322a4d082f15871a9b61bf6bd42 LawRefBook/Laws
+    6bc91edfdda6ee7a833bfeab27e3bca2adc8e4ce zhaoolee/ChineseBQB
+    ed653c62efb2f8e2803ba30103b73131fd88628b QSCTech/zju-icicles
+    e2b3f62213c77bb8c33c5be355f97625ea1b8b61 TapXWorld/ChinaTextbook
+    b8594f81a89752241442f2ce267d6f66f96704ee chinese-poetry/chinese-poetry
+    d091d4d43df88d6744e4c914825afa8f5019d95f USTC-Resource/USTC-Course
+    44b2575bf42a02d0a38d9dada3f60335c95c5ec2 jackfrued/Python-100-Days
+    fee5d2f7394c75bd5fb61b110c05a12a1b64c30c CyC2018/CS-Notes
+    REPOS
+
+    list https://chromium.googlesource.com/chromium/src d0e7a66f199080593db73009a00ea790b0affe3e "" subs > "$tmp/main.txt"
+    # Private chrome-internal submodules fail and are skipped, as for any public checkout.
+    xargs -P 16 -n 2 bash -c 'url=$(git config -f "$tmp/gitmodules" --get "submodule.$1.url") || exit 0; list "$url" "$0" "$1/" > "$tmp/sub-${1//\//_}.txt"' \
+        < "$tmp/subs" 2> >(grep -v chrome-internal >&2 || true)
+    cat "$tmp"/main.txt "$tmp"/sub-*.txt | LC_ALL=C sort > "$out/chromium.txt"
+
+    wc -l "$out"/{chromium,linux,cjk}.txt
 
 pr-review id="":
     #!/usr/bin/env bash

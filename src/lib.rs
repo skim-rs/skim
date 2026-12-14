@@ -72,7 +72,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 pub use crate::engine::fuzzy::FuzzyAlgorithm;
-pub use crate::item::RankCriteria;
+pub use crate::item::{RankCriteria, SkimItemBatch};
 pub use crate::match_range::{MatchRange, MatchSpan, highlight};
 pub use crate::options::SkimOptions;
 pub use crate::output::{BinOptions, SkimOutput};
@@ -393,9 +393,9 @@ pub trait Selector {
 
 //------------------------------------------------------------------------------
 /// Sender for streaming items to skim
-pub type SkimItemSender = kanal::Sender<Vec<Arc<dyn SkimItem>>>;
+pub type SkimItemSender = kanal::Sender<SkimItemBatch>;
 /// Receiver for streaming items to skim
-pub type SkimItemReceiver = kanal::Receiver<Vec<Arc<dyn SkimItem>>>;
+pub type SkimItemReceiver = kanal::Receiver<SkimItemBatch>;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]

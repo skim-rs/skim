@@ -7,9 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::engine::normalized::NormalizedEngineFactory;
 use crate::engine::split::SplitMatchEngineFactory;
-use crate::item::{ITEM_PAGE_SIZE, ItemPage, ItemPool, MatchEntry, RankBuilder};
+use crate::item::{ITEM_PAGE_SIZE, ItemPage, ItemPool, RankBuilder};
 use crate::prelude::{AndOrEngineFactory, ExactOrFuzzyEngineFactory, RegexEngineFactory};
 use crate::{CaseMatching, MatchEngine, MatchEngineFactory, SkimOptions};
+
+mod entries;
+pub(crate) use entries::MatchList;
 
 /// How a batch joins the previous results for the same query.
 #[derive(Clone, Copy)]
@@ -20,15 +23,14 @@ pub(crate) enum MergeStrategy {
     Prepend,
 }
 
-type LatestMatches = Mutex<Option<(usize, Arc<Vec<MatchEntry>>)>>;
+type LatestMatches = Mutex<Option<(usize, Arc<MatchList>)>>;
 
 #[allow(clippy::too_many_arguments)]
 fn merge_worker_results(
-    worker_results: Vec<Vec<MatchEntry>>,
+    worker_results: Vec<MatchList>,
     all: Option<AllItems>,
     pool: Arc<ItemPool>,
     engine: Arc<dyn MatchEngine>,
-    no_sort: bool,
     latest: &LatestMatches,
     processed_items: &Mutex<Option<ProcessedItems>>,
     merge_strategy: MergeStrategy,
@@ -40,14 +42,7 @@ fn merge_worker_results(
         return;
     }
 
-    let mut batch = Vec::with_capacity(worker_results.iter().map(Vec::len).sum());
-    for chunk in worker_results {
-        batch.extend(chunk);
-    }
-    if !no_sort {
-        // Stable sort detects the sorted runs produced by the workers.
-        batch.sort();
-    }
+    let batch = MatchList::from_workers(worker_results);
     let base = if matches!(merge_strategy, MergeStrategy::Replace) {
         None
     } else {
@@ -65,12 +60,7 @@ fn merge_worker_results(
     };
     let items = match base {
         Some(base) if batch.is_empty() => base,
-        Some(base) if !base.is_empty() => Arc::new(match merge_strategy {
-            MergeStrategy::SortedMerge => MatchEntry::merge_sorted(&base, &batch),
-            MergeStrategy::Append => [base.as_slice(), &batch].concat(),
-            MergeStrategy::Prepend => [batch.as_slice(), &base].concat(),
-            MergeStrategy::Replace => unreachable!(),
-        }),
+        Some(base) if !base.is_empty() => Arc::new(base.merge(&batch, merge_strategy)),
         _ => Arc::new(batch),
     };
 
@@ -349,7 +339,6 @@ impl Matcher {
                 }),
                 Arc::clone(item_pool),
                 Arc::from(matcher_engine),
-                no_sort,
                 &self.latest,
                 &processed_items,
                 merge_strategy,
@@ -407,28 +396,28 @@ impl Matcher {
                 1,
                 no_sort,
                 // identity – seed value for each worker's local accumulator
-                Vec::<MatchEntry>::new,
+                MatchList::default,
                 // process_chunk – called for each chunk; returns a Vec of matches
                 move |job, pages: &[Arc<ItemPage>]| {
                     let page = if reverse { page_count - 1 - job } else { job };
                     let page_start = (indices.start / ITEM_PAGE_SIZE + page) * ITEM_PAGE_SIZE;
                     let start = indices.start.max(page_start);
-                    let items = &pages[0][start - page_start..];
-                    let mut local_matches = Vec::new();
+                    let items = &pages[0];
+                    let mut local_matches = MatchList::new(&rank_builder, no_sort);
                     let mut processed = 0usize;
-                    let rank_item = |(i, item): (usize, &Arc<dyn crate::SkimItem>)| {
+                    let rank_item = |i| {
                         if processed.is_multiple_of(64) && interrupt_for_work.load(Ordering::Relaxed) {
                             return None;
                         }
                         processed += 1;
                         // Only rank here; the UI computes highlights for the displayed items.
-                        if let Some(mut rank) = matcher_engine.match_rank(item.as_ref()) {
-                            rank.index = i32::try_from(start + i).expect("input index fits in i32");
-                            local_matches.push(MatchEntry::new(&rank, &rank_builder));
+                        if let Some(mut rank) = items.with_item(i, |item| matcher_engine.match_rank(item)) {
+                            rank.index = i32::try_from(page_start + i).expect("input index fits in i32");
+                            local_matches.push(&rank, &rank_builder);
                         }
                         Some(())
                     };
-                    let mut indexed = items.iter().enumerate();
+                    let mut indexed = start - page_start..items.len();
                     let _ = if reverse {
                         indexed.rev().try_for_each(rank_item)
                     } else {
@@ -445,14 +434,7 @@ impl Matcher {
                 },
                 // reduce – accumulate chunk matches into the worker-local Vec.
                 // No sorting here — that would be O(m²/chunk_size) per worker.
-                |acc: &mut Vec<MatchEntry>, mut partial: Vec<MatchEntry>| {
-                    if acc.len() >= partial.len() {
-                        acc.extend(partial);
-                    } else {
-                        partial.append(acc);
-                        *acc = partial;
-                    }
-                },
+                MatchList::extend,
                 // prepare – sort each worker's accumulator **on the worker
                 // thread** so that sorting runs in parallel across all workers.
                 // A single O((m/k)·log(m/k)) sort per worker is far cheaper
@@ -462,12 +444,12 @@ impl Matcher {
                 // chunk order), so driftsort's run-detection overhead is pure
                 // cost.  The final merge uses sort() so that driftsort can
                 // exploit the k sorted runs produced by the workers.
-                move |acc: &mut Vec<MatchEntry>| {
+                move |acc: &mut MatchList| {
                     if !interrupt_for_sort.load(Ordering::Relaxed) {
                         acc.sort_unstable();
                     }
                 },
-                |worker_results: Vec<Vec<MatchEntry>>| {
+                |worker_results: Vec<MatchList>| {
                     if interrupt.load(Ordering::SeqCst) {
                         return;
                     }
@@ -477,7 +459,6 @@ impl Matcher {
                         None,
                         pool,
                         engine_for_merge,
-                        no_sort,
                         &latest,
                         &processed_items,
                         merge_strategy,
@@ -505,7 +486,7 @@ impl Matcher {
 mod tests {
     use super::*;
     use crate::Rank;
-    use crate::item::RankBuilder;
+    use crate::item::{MatchEntry, RankBuilder};
     use crate::options::SkimOptionsBuilder;
 
     #[test]
@@ -600,11 +581,10 @@ mod tests {
         let latest = LatestMatches::default();
         let needs_render = AtomicBool::new(false);
         merge_worker_results(
-            vec![vec![entry(0)]],
+            vec![MatchList::Custom(vec![entry(0)])],
             None,
             Arc::default(),
             Arc::new(crate::engine::all::MatchAllEngine::builder().build()),
-            false,
             &latest,
             &processed,
             MergeStrategy::Replace,
@@ -620,7 +600,7 @@ mod tests {
     #[test]
     fn replace_ignores_latest_of_old_generation() {
         for strategy in [MergeStrategy::Replace, MergeStrategy::SortedMerge] {
-            let old = Arc::new(vec![entry(0)]);
+            let old = Arc::new(MatchList::Custom(vec![entry(0)]));
             let pool = Arc::new(ItemPool::default());
             let engine = Arc::new(crate::engine::all::MatchAllEngine::builder().build());
             let processed = Mutex::new(Some(ProcessedItems {
@@ -634,11 +614,10 @@ mod tests {
             let latest = LatestMatches::new(Some((0, old)));
             let needs_render = AtomicBool::new(false);
             merge_worker_results(
-                vec![vec![entry(2)], vec![entry(1)]],
+                vec![MatchList::Custom(vec![entry(2)]), MatchList::Custom(vec![entry(1)])],
                 None,
                 pool,
                 engine,
-                false,
                 &latest,
                 &processed,
                 strategy,
@@ -649,7 +628,7 @@ mod tests {
             let result = processed.into_inner().unwrap().unwrap();
             assert_eq!(result.generation, 1);
             assert_eq!(result.prepended, 0);
-            assert_eq!(*result.items, [entry(1), entry(2)]);
+            assert_eq!(*result.items, MatchList::Custom(vec![entry(1), entry(2)]));
             assert!(Arc::ptr_eq(&result.items, &latest.into_inner().unwrap().unwrap().1));
             assert!(needs_render.load(Ordering::Relaxed));
         }

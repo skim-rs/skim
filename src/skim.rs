@@ -36,12 +36,12 @@ where
     let mut batch: Vec<Arc<dyn SkimItem>> = Vec::with_capacity(BATCH_SIZE);
     for item in items {
         if batch.len() == BATCH_SIZE {
-            tx.send(batch)?;
+            tx.send(batch.into())?;
             batch = Vec::with_capacity(BATCH_SIZE);
         }
         batch.push(Arc::new(item) as Arc<dyn SkimItem>);
     }
-    tx.send(batch)?;
+    tx.send(batch.into())?;
     Ok((tx, rx))
 }
 
@@ -89,6 +89,16 @@ impl Skim {
     ///
     /// Panics if the tui fails to initialize
     pub fn run_with(options: SkimOptions, source: Option<SkimItemReceiver>) -> Result<SkimOutput> {
+        let output = Self::run_until_exit(options, source)?.output();
+        debug!("output: {output:?}");
+        Ok(output)
+    }
+
+    /// Run skim without collecting the final selection into a vector.
+    ///
+    /// # Errors
+    /// Returns an error if initialization or the TUI loop fails.
+    pub fn run_until_exit(options: SkimOptions, source: Option<SkimItemReceiver>) -> Result<Self> {
         trace!("running skim");
         let mut skim = Self::init(options, source)?;
 
@@ -112,10 +122,7 @@ impl Skim {
             // We didn't enter
             skim.final_event = Event::Action(Action::Accept(None));
         }
-        let output = skim.output();
-        debug!("output: {output:?}");
-
-        Ok(output)
+        Ok(skim)
     }
 
     /// Run skim with a Vec of items
@@ -844,7 +851,7 @@ where
     /// ```ignore
     /// let output = skim.run_until(async {
     ///     for i in 1..=10 {
-    ///         tx.send(vec![Arc::new(format!("item {i}"))]);
+    ///         tx.send(vec![Arc::new(format!("item {i}")) as Arc<dyn SkimItem>].into());
     ///         tokio::time::sleep(Duration::from_millis(100)).await;
     ///     }
     /// }).await?;

@@ -13,6 +13,7 @@ use ratatui::widgets::{
 use regex::Regex;
 
 use crate::item::{ItemPool, ItemPoolItems, MatchEntry, MatchedItem};
+use crate::matcher::MatchList;
 use crate::options::feature_flag;
 use crate::theme::ColorTheme;
 use crate::tui::BorderType;
@@ -36,7 +37,7 @@ impl ItemSource {
     fn get(&self, index: usize) -> Option<Arc<dyn SkimItem>> {
         match self {
             Self::Pool(pool) => pool.get(index),
-            Self::Detached(items) => items.get(index).cloned(),
+            Self::Detached(items) => items.get(index),
         }
     }
 
@@ -58,7 +59,7 @@ pub(crate) struct AllItems {
 
 /// A complete result list ready for rendering.
 pub(crate) struct ProcessedItems {
-    pub(crate) items: Arc<Vec<MatchEntry>>,
+    pub(crate) items: Arc<MatchList>,
     /// Set instead of `items` for the empty query.
     pub(crate) all: Option<AllItems>,
     pub(crate) pool: Arc<ItemPool>,
@@ -68,7 +69,7 @@ pub(crate) struct ProcessedItems {
     pub(crate) engine: Arc<dyn MatchEngine>,
 }
 
-fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) -> Option<(usize, i32)> {
+fn listed_index(items: &MatchList, all: Option<AllItems>, position: usize) -> Option<(usize, i32)> {
     match all {
         Some(all) if position < all.len => Some((
             if all.descending {
@@ -79,7 +80,7 @@ fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) ->
             0,
         )),
         Some(_) => None,
-        None => items.get(position).map(|entry| (entry.index as usize, entry.score)),
+        None => items.get(position),
     }
 }
 
@@ -87,7 +88,7 @@ fn listed_index(items: &[MatchEntry], all: Option<AllItems>, position: usize) ->
 #[allow(clippy::struct_excessive_bools)]
 pub struct ItemList {
     /// The listed items, unless `all` is set. Read them with `len` and `get`.
-    items: Arc<Vec<MatchEntry>>,
+    items: Arc<MatchList>,
     /// Empty query: the listed items are all the items of the pool.
     all: Option<AllItems>,
     source: ItemSource,
@@ -174,13 +175,23 @@ impl ItemList {
         ))
     }
 
+    pub(crate) fn try_for_each<E>(&self, mut f: impl FnMut(&dyn SkimItem, i32) -> Result<(), E>) -> Result<(), E> {
+        // Snapshot the shared pages so the callback can block without holding the pool lock.
+        let source = self.source.with_items(Clone::clone);
+        for position in 0..self.len() {
+            let (index, score) = listed_index(&self.items, self.all, position).unwrap();
+            source.with_item(index, |item| f(item, score)).transpose()?;
+        }
+        Ok(())
+    }
+
     fn resolve_range(&self, positions: Range<usize>) -> Vec<MatchedItem> {
         let mut resolved = Vec::with_capacity(positions.len());
         self.source.with_items(|source| {
             resolved.extend(positions.filter_map(|position| {
                 let (index, score) = listed_index(&self.items, self.all, position)?;
                 Some(MatchedItem::with_engine(
-                    Arc::clone(source.get(index)?),
+                    source.get(index)?,
                     index,
                     score,
                     self.engine.clone(),
@@ -350,8 +361,10 @@ impl ItemList {
     }
     /// Toggles the selection state of all items
     pub fn toggle_all(&mut self) {
-        for item in self.resolve_all() {
-            toggle_item(&mut self.selection, item);
+        for position in 0..self.len() {
+            if let Some(item) = self.get(position) {
+                toggle_item(&mut self.selection, item);
+            }
         }
     }
 
@@ -369,8 +382,9 @@ impl ItemList {
     }
     /// Selects all items
     pub fn select_all(&mut self) {
-        self.selection
-            .extend(self.resolve_all().into_iter().filter(|item| !item.disabled()));
+        for position in 0..self.len() {
+            self.select_row(position);
+        }
     }
     /// Clears all selections
     pub fn clear_selection(&mut self) {
