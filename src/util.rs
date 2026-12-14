@@ -1,5 +1,5 @@
 use crate::field::{FieldRange, get_string_by_field};
-use crate::helper::item::strip_ansi;
+use crate::helper::item::strip_ansi_text;
 use crate::item::MatchedItem;
 use regex::Regex;
 use std::fmt::Write as _;
@@ -144,14 +144,17 @@ pub fn printf<'a>(
     quote_args: bool,
 ) -> String {
     let escape_arg = |s: &str, quote: bool| {
-        let mut res = s.replace('\0', "\\0").clone();
+        let mut res = s.replace('\0', "\\0");
         if quote && quote_args {
             res = quote_shell_arg(&res);
         }
         res
     };
 
-    let item_text = current.as_ref().map(|s| strip_ansi(&s.output()).0).unwrap_or_default();
+    let item_text = current
+        .as_ref()
+        .map(|s| strip_ansi_text(&s.output()))
+        .unwrap_or_default();
     let escaped_item = escape_arg(&item_text, true);
     let escaped_query = escape_arg(query, true);
     let escaped_cmd_query = escape_arg(command_query, true);
@@ -190,7 +193,7 @@ pub fn printf<'a>(
                                 let accessor = if is_n {
                                     |i: &MatchedItem| i.index.to_string()
                                 } else {
-                                    |i: &MatchedItem| strip_ansi(&i.output()).0
+                                    |i: &MatchedItem| strip_ansi_text(&i.output())
                                 };
                                 let mut quote_individually = false;
 
@@ -205,7 +208,7 @@ pub fn printf<'a>(
                                 let mut expanded = selected
                                     .clone()
                                     .map(|i| escape_arg(&accessor(i), quote_individually))
-                                    .reduce(|a: String, b| a.clone() + delim + b.as_str())
+                                    .reduce(|a, b| a + delim + &b)
                                     .unwrap_or_default();
                                 if expanded.is_empty() {
                                     expanded = current
@@ -237,12 +240,16 @@ pub fn printf<'a>(
                                             .clone()
                                             .map(|i| {
                                                 escape_arg(
-                                                    get_string_by_field(delimiter, &strip_ansi(&i.output()).0, &range)
-                                                        .unwrap_or_default(),
+                                                    get_string_by_field(
+                                                        delimiter,
+                                                        &strip_ansi_text(&i.output()),
+                                                        &range,
+                                                    )
+                                                    .unwrap_or_default(),
                                                     quote_individually,
                                                 )
                                             })
-                                            .reduce(|a: String, b| a.clone() + delim + b.as_str())
+                                            .reduce(|a, b| a + delim + &b)
                                             .unwrap_or_default();
 
                                         if quote_args && !quote_individually {

@@ -86,7 +86,7 @@ impl SkimOutput {
                     write!(
                         out,
                         "{}{}",
-                        crate::helper::item::strip_ansi(&current.output()).0,
+                        crate::helper::item::strip_ansi_text(&current.output()),
                         opts.output_ending
                     )?;
                 } else {
@@ -106,7 +106,7 @@ impl SkimOutput {
                 write!(
                     out,
                     "{}{}",
-                    crate::helper::item::strip_ansi(&item.output()).0,
+                    crate::helper::item::strip_ansi_text(&item.output()),
                     opts.output_ending
                 )?;
             } else {

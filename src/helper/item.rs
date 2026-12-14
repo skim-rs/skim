@@ -7,6 +7,7 @@ use ansi_to_tui::IntoText;
 use ratatui::text::{Line, Span};
 use regex::Regex;
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 //------------------------------------------------------------------------------
 /// An item will store everything that one line input will need to be operated and displayed.
@@ -28,6 +29,15 @@ pub struct DefaultSkimItem {
     metadata: Option<Box<DefaultSkimItemMetadata>>,
 }
 
+#[derive(Debug)]
+struct AnsiText {
+    stripped: Box<str>,
+    // Only library callers of `ansi_info` need the source position of each character.
+    positions: OnceLock<Vec<(usize, usize)>>,
+}
+
+type FieldRanges = Box<[(usize, usize)]>;
+
 /// Additional metadata for a `SkimItem`
 #[derive(Debug, Default)]
 pub struct DefaultSkimItemMetadata {
@@ -36,23 +46,16 @@ pub struct DefaultSkimItemMetadata {
     /// `None` => that it is safe to output `text` directly
     orig_text: Option<Box<str>>,
 
-    /// The text stripped of all ansi sequences, used for matching
-    /// Will be Some when ANSI is enabled, None otherwise
-    stripped_text: Option<Box<str>>,
-
-    /// A mapping of positions from stripped text to original text.
-    /// Each element is (`byte_position`, `char_position`) in the original raw text.
-    /// Will be empty if ansi is disabled.
-    ansi_info: Option<Vec<(usize, usize)>>,
+    ansi: Option<AnsiText>,
 
     /// The ranges on which to perform matching
-    matching_ranges: Option<Vec<(usize, usize)>>,
+    matching_ranges: Option<FieldRanges>,
 
     /// Byte ranges (in the display/matching text) of fields hidden via `--hide-nth`.
     /// Characters inside these ranges are removed from the rendered line and ignored
     /// for match highlighting and horizontal scrolling, but remain part of the text
     /// used for matching so they stay searchable.
-    hidden_ranges: Option<Vec<(usize, usize)>>,
+    hidden_ranges: Option<FieldRanges>,
 
     /// Whether the item should be disabled or not
     disabled: bool,
@@ -81,14 +84,14 @@ impl DefaultSkimItem {
         //                    |                  |
         //                    +- F -> orig       | orig
 
-        let (mut orig_text, mut temp_text): (Option<String>, Box<str>) = match (using_transform_fields, ansi_enabled) {
+        let (mut orig_text, mut temp_text) = match (using_transform_fields, ansi_enabled) {
             (true, true) => {
                 let transformed = parse_transform_fields(delimiter, orig_text, trans_fields);
-                (Some(orig_text.into()), Box::from(transformed))
+                (Some(orig_text.into()), transformed.into_boxed_str())
             }
             (true, false) => {
                 let transformed = parse_transform_fields(delimiter, &escape_ansi(orig_text), trans_fields);
-                (Some(orig_text.into()), Box::from(transformed))
+                (Some(orig_text.into()), transformed.into_boxed_str())
             }
             (false, false) if contains_ansi => (None, escape_ansi(orig_text).into()),
             (false, true | false) => (None, Box::from(orig_text)),
@@ -97,24 +100,17 @@ impl DefaultSkimItem {
         // Keep track of whether we have null bytes for special handling
         let has_null_bytes = memchr::memchr(b'\0', temp_text.as_bytes()).is_some();
 
-        // Preserve original text with null bytes for output if needed
-        if has_null_bytes && orig_text.is_none() {
-            orig_text = Some(temp_text.to_string());
-        }
-
-        // Strip null bytes from text used for display and matching
-        // Null bytes are control characters that cause rendering issues (zero-width)
-        // They are preserved in orig_text for output
+        // Keep null bytes for output, but not for display or matching.
         if has_null_bytes {
-            temp_text = temp_text.to_string().replace('\0', "").into_boxed_str();
+            let cleaned = temp_text.replace('\0', "").into_boxed_str();
+            orig_text.get_or_insert(temp_text);
+            temp_text = cleaned;
         }
 
-        let (stripped_text, ansi_info) = if ansi_enabled && contains_ansi {
-            let (stripped, info) = strip_ansi(&temp_text);
-            (Some(stripped), Some(info))
-        } else {
-            (None, None)
-        };
+        let ansi = (ansi_enabled && contains_ansi).then(|| AnsiText {
+            stripped: strip_ansi_text(&temp_text).into_boxed_str(),
+            positions: OnceLock::new(),
+        });
 
         // Calculate matching ranges on text WITHOUT null bytes (after stripping)
         // This ensures the byte positions match the actual text used for matching
@@ -122,11 +118,7 @@ impl DefaultSkimItem {
             None
         } else {
             // Use stripped text for matching ranges when ANSI is enabled
-            let text_for_matching = if let Some(stripped) = stripped_text.as_ref() {
-                stripped
-            } else {
-                temp_text.as_ref()
-            };
+            let text_for_matching = ansi.as_ref().map_or(temp_text.as_ref(), |a| a.stripped.as_ref());
 
             // Parse the original text with null bytes to determine field boundaries
             // Then extract those fields, strip null bytes, and recalculate positions
@@ -161,19 +153,14 @@ impl DefaultSkimItem {
             }
         };
 
-        let metadata =
-            if orig_text.is_some() || stripped_text.is_some() || ansi_info.is_some() || matching_ranges.is_some() {
-                Some(Box::new(DefaultSkimItemMetadata {
-                    orig_text: orig_text.map(std::string::String::into_boxed_str),
-                    stripped_text: stripped_text.map(std::string::String::into_boxed_str),
-                    ansi_info,
-                    matching_ranges,
-                    hidden_ranges: None,
-                    disabled: false,
-                }))
-            } else {
-                None
-            };
+        let metadata = (orig_text.is_some() || ansi.is_some() || matching_ranges.is_some()).then(|| {
+            Box::new(DefaultSkimItemMetadata {
+                orig_text,
+                ansi,
+                matching_ranges: matching_ranges.map(Vec::into_boxed_slice),
+                ..Default::default()
+            })
+        });
 
         DefaultSkimItem {
             text: temp_text,
@@ -202,7 +189,7 @@ impl DefaultSkimItem {
             normalize_ranges(&parse_matching_fields(delimiter, text.as_ref(), hidden_fields))
         };
         if !ranges.is_empty() {
-            self.metadata.get_or_insert_default().hidden_ranges = Some(ranges);
+            self.metadata.get_or_insert_default().hidden_ranges = Some(ranges.into_boxed_slice());
         }
         self
     }
@@ -219,57 +206,35 @@ impl DefaultSkimItem {
     /// Getter for `stripped_text` stored in the metadata
     #[must_use]
     pub fn stripped_text(&self) -> Option<&str> {
-        if let Some(meta) = &self.metadata
-            && let Some(stripped_text) = &meta.stripped_text
-        {
-            Some(stripped_text.as_ref())
-        } else {
-            None
-        }
+        Some(&self.metadata.as_ref()?.ansi.as_ref()?.stripped)
     }
 
     /// Getter for `orig_text` stored in metadata
     #[must_use]
     pub fn orig_text(&self) -> Option<&str> {
-        if let Some(meta) = &self.metadata
-            && let Some(orig) = &meta.orig_text
-        {
-            Some(orig.as_ref())
-        } else {
-            None
-        }
+        self.metadata.as_ref()?.orig_text.as_deref()
     }
 
-    /// Getter for `ansi_info` stored in metadata
+    /// Source byte and character positions for each stripped character, computed on first use.
     #[must_use]
     pub fn ansi_info(&self) -> Option<&Vec<(usize, usize)>> {
-        if let Some(meta) = &self.metadata
-            && let Some(info) = &meta.ansi_info
-        {
-            Some(info)
-        } else {
-            None
-        }
+        let ansi = self.metadata.as_ref()?.ansi.as_ref()?;
+        Some(
+            ansi.positions
+                .get_or_init(|| visible_chars(&self.text).map(|(_, pos)| pos).collect()),
+        )
     }
 
     /// Getter for `matching_ranges` stored in metadata
     #[must_use]
     pub fn matching_ranges(&self) -> Option<&[(usize, usize)]> {
-        if let Some(meta) = &self.metadata {
-            meta.matching_ranges.as_ref().map(|v| v.as_ref() as &[(usize, usize)])
-        } else {
-            None
-        }
+        self.metadata.as_ref()?.matching_ranges.as_deref()
     }
 
     /// Getter for `hidden_ranges` stored in metadata
     #[must_use]
     pub fn hidden_ranges(&self) -> Option<&[(usize, usize)]> {
-        if let Some(meta) = &self.metadata {
-            meta.hidden_ranges.as_ref().map(|v| v.as_ref() as &[(usize, usize)])
-        } else {
-            None
-        }
+        self.metadata.as_ref()?.hidden_ranges.as_deref()
     }
 }
 
@@ -321,11 +286,9 @@ impl SkimItem for DefaultSkimItem {
     }
 
     fn display(&self, mut context: DisplayContext) -> Line<'_> {
-        // If we have ANSI info, we need to handle ANSI codes properly and map matches
-        if self.ansi_info().is_some() {
+        if self.stripped_text().is_some() {
             // Parse the ANSI text using ansi-to-tui to get proper styled spans
-            let text_bytes = self.text.as_bytes().to_vec();
-            let Ok(parsed_text) = text_bytes.into_text() else {
+            let Ok(parsed_text) = self.text.as_bytes().into_text() else {
                 // Fallback to plain text if parsing fails
                 return context.to_line(Cow::Borrowed(&self.text));
             };
@@ -397,69 +360,52 @@ impl SkimItem for DefaultSkimItem {
 /// - `\x1b]0;title\x07` (OSC sequences)
 #[must_use]
 pub fn strip_ansi(text: &str) -> (String, Vec<(usize, usize)>) {
-    let mut result = String::with_capacity(text.len());
-    let mut index_mapping = Vec::new();
-    let mut chars = text.char_indices().peekable();
-    let mut char_idx = 0;
+    visible_chars(text).unzip()
+}
 
-    while let Some((byte_pos, ch)) = chars.next() {
-        if ch == '\x1b' {
-            // ESC sequence detected
-            if let Some(&(_, next_ch)) = chars.peek() {
-                match next_ch {
-                    '[' => {
-                        // CSI sequence: ESC [ ... (ending with a letter)
-                        chars.next(); // consume '['
-                        char_idx += 1;
-                        while let Some(&(_, c)) = chars.peek() {
-                            chars.next();
-                            char_idx += 1;
-                            if c.is_ascii_alphabetic() {
-                                break;
-                            }
+/// Strip ANSI escapes without allocating a source position for each character.
+pub(crate) fn strip_ansi_text(text: &str) -> String {
+    if !DefaultSkimItem::contains_ansi_escape(text) {
+        return text.to_owned();
+    }
+    let mut stripped = String::with_capacity(text.len());
+    stripped.extend(visible_chars(text).map(|(ch, _)| ch));
+    stripped
+}
+
+fn visible_chars(text: &str) -> impl Iterator<Item = (char, (usize, usize))> {
+    let mut chars = text
+        .char_indices()
+        .enumerate()
+        .map(|(index, (byte, ch))| (ch, (byte, index)))
+        .peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let (ch, pos) = chars.next()?;
+            if ch != '\x1b' {
+                return Some((ch, pos));
+            }
+            let (escape, _) = chars.next()?;
+            match escape {
+                '[' => {
+                    // CSI ends at the first ASCII letter.
+                    chars.any(|(c, _)| c.is_ascii_alphabetic());
+                }
+                ']' => {
+                    // OSC ends with BEL or ESC followed by a backslash.
+                    while let Some((c, _)) = chars.next() {
+                        if c == '\x07' || (c == '\x1b' && chars.next_if(|&(next, _)| next == '\\').is_some()) {
+                            break;
                         }
-                    }
-                    ']' => {
-                        // OSC sequence: ESC ] ... (ending with BEL or ESC \)
-                        chars.next(); // consume ']'
-                        char_idx += 1;
-                        while let Some((_, c)) = chars.next() {
-                            char_idx += 1;
-                            if c == '\x07' {
-                                // BEL
-                                break;
-                            }
-                            if c == '\x1b'
-                                && let Some(&(_, '\\')) = chars.peek()
-                            {
-                                chars.next(); // consume '\'
-                                char_idx += 1;
-                                break;
-                            }
-                        }
-                    }
-                    '(' | ')' | '#' | '%' => {
-                        // Other escape sequences
-                        chars.next(); // consume the next char
-                        char_idx += 1;
-                        chars.next(); // and one more
-                        char_idx += 1;
-                    }
-                    _ => {
-                        // Unknown escape sequence, consume next char
-                        chars.next();
-                        char_idx += 1;
                     }
                 }
+                '(' | ')' | '#' | '%' => {
+                    chars.next();
+                }
+                _ => {}
             }
-        } else {
-            result.push(ch);
-            index_mapping.push((byte_pos, char_idx));
         }
-        char_idx += 1;
-    }
-
-    (result, index_mapping)
+    })
 }
 
 /// Replace the ANSI ESC code by a ?

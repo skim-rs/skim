@@ -9,7 +9,7 @@ use ratatui::widgets::Widget;
 use unicode_display_width::width as display_width;
 
 use crate::SkimOptions;
-use crate::helper::item::strip_ansi;
+use crate::helper::item::strip_ansi_text;
 use crate::theme::ColorTheme;
 use crate::tui::BorderType;
 use crate::tui::options::TuiLayout;
@@ -390,7 +390,7 @@ impl Input {
         deleted
     }
     pub fn cursor_pos(&self) -> u16 {
-        (display_width(&self.value[..(self.cursor_pos as usize)]) + display_width(&strip_ansi(&self.prompt).0))
+        (display_width(&self.value[..(self.cursor_pos as usize)]) + display_width(&strip_ansi_text(&self.prompt)))
             .try_into()
             .expect("Failed to fit cursor char into an u16")
     }

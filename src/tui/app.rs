@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::helper::item::strip_ansi;
+use crate::helper::item::strip_ansi_text;
 use crate::item::{ItemPool, MatchEntry, MatchedItem};
 use crate::matcher::{Matcher, MatcherControl, MergeStrategy};
 use crate::prelude::ExactOrFuzzyEngineFactory;
@@ -1649,7 +1649,7 @@ impl App {
             ("KEY", self.last_key.clone().unwrap_or_default()),
         ];
         if let Some(item) = self.item_list.selected() {
-            vars.push(("CURRENT_ITEM", strip_ansi(&item.output()).0));
+            vars.push(("CURRENT_ITEM", strip_ansi_text(&item.output())));
         }
         // Join lazily and stop as soon as the value is too large to export:
         // `--select-all` on a huge list must not strip every item first. The
@@ -1660,7 +1660,7 @@ impl App {
             if index > 0 {
                 joined.push('\n');
             }
-            joined.push_str(&strip_ansi(&item.output()).0);
+            joined.push_str(&strip_ansi_text(&item.output()));
             if joined.len() > MAX_ENV_VALUE_BYTES {
                 too_large = true;
                 break;
