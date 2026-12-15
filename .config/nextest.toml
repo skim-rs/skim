@@ -16,12 +16,13 @@ command = [
 ]
 
 # The end-to-end tests each spin up a full Zellij session (server + client +
-# PTY). Keep at most 4 alive at once: enough to overlap the e2e binaries while
-# still matching a 4-core CI runner, so startup pressure stays bounded. The
-# rest of the suite keeps running in parallel. (Under raw `cargo test`, pass
-# `--test-threads=4` for the e2e test binaries instead.)
+# PTY). Two at a time cuts the serial e2e wall time roughly in half while still
+# leaving headroom on a 4-core CI runner; more sessions make cold starts slow
+# enough to hit the render budget. The rest of the suite keeps running in
+# parallel. (Under raw `cargo test`, pass `--test-threads=2` for the e2e test
+# binaries instead.)
 [test-groups]
-e2e = { max-threads = 4 }
+e2e = { max-threads = 2 }
 
 [profile.default]
 fail-fast = false

@@ -143,6 +143,9 @@ fn execute_child_inherits_skim_env() -> Result<()> {
 
     // Type a query so the env vars carry non-default values, then execute.
     tmux.send_keys(&[Str("bb")])?;
+    // Enter can overtake the matcher on a slow runner; wait until "aaa" is
+    // filtered out so the current item is "bbb" before running the command.
+    tmux.until(|l| !l.iter().any(|s| s.contains("aaa")))?;
     tmux.send_keys(&[Enter])?;
 
     wait(|| match read_file(&out) {

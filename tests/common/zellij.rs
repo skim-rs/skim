@@ -612,7 +612,8 @@ impl ZellijController {
             // Toggle the width so every poll delivers a fresh resize event.
             self.resize_client(if wide { Self::COLS + 1 } else { Self::COLS });
             wide = !wide;
-            sleep(Duration::from_millis(20));
+            // Keep this slow: resizing faster can stop the server from settling on a geometry.
+            sleep(Duration::from_millis(100));
         }
         // Settle on the canonical size before the tests read the pane.
         self.resize_client(Self::COLS);
