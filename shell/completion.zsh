@@ -43,6 +43,7 @@ history\:"History scheme\: will force index as the first tiebreak"))' \
 '-I+[Replace replstr with the selected item in commands]:REPLSTR:_default' \
 '*--color=[Set color theme]:COLOR:_default' \
 '--skip-to-pattern=[Show the matched pattern at the line start]:SKIP_TO_PATTERN:_default' \
+'--scroll-off=[Number of lines to keep above or below the cursor when scrolling]:SCROLL_OFF:_default' \
 '--disable-pattern=[Disable items based on this regex pattern]:DISABLE_PATTERN:_default' \
 '--layout=[Set layout]:LAYOUT:((default\:"Display from the bottom of the screen"
 reverse\:"Display from the top of the screen"
@@ -58,6 +59,8 @@ reverse-list\:"Display from the top of the screen, prompt at the bottom"))' \
 '--tabstop=[Number of spaces that make up a tab]:TABSTOP:_default' \
 '--ellipsis=[The characters used to display truncated lines]:ELLIPSIS:_default' \
 '--info=[Set matching result count display position]:INFO:_default' \
+'--spinner=[Characters of the spinner animation, one frame per character]:SPINNER:_default' \
+'--ghost=[Ghost text to display when the query is empty]:GHOST:_default' \
 '--header=[Set header, displayed next to the info]:HEADER:_default' \
 '--header-lines=[Number of lines of the input treated as header]:HEADER_LINES:_default' \
 '--separator=[Draw a repeating horizontal separator on the status line]:SEPARATOR:_default' \
@@ -83,6 +86,7 @@ quadrant-outside\:""))' \
 '--cmd-history-size=[Maximum number of query history entries to keep]:CMD_HISTORY_SIZE:_default' \
 '--preview=[Preview command]:PREVIEW:_default' \
 '--preview-window=[Preview window layout]:PREVIEW_WINDOW:_default' \
+'--preview-label=[Label to print on the border of the preview window]:PREVIEW_LABEL:_default' \
 '-q+[Initial query]:QUERY:_default' \
 '--query=[Initial query]:QUERY:_default' \
 '--cmd-query=[Initial query in interactive mode]:CMD_QUERY:_default' \
@@ -110,6 +114,7 @@ show-score\:"Display the item'\''s match score before its value in the item list
 show-index\:"Display the item'\''s index before its value in the item list"
 single-reader\:"Limit the reader thread pool to a single thread"
 single-matcher\:"Limit the matcher thread pool to a single thread"))' \
+'--threads=[Number of matcher threads to use (default\: 2/3 of the available threads)]:THREADS:_default' \
 '--hscroll-off=[]:HSCROLL_OFF:_default' \
 '--jump-labels=[]:JUMP_LABELS:_default' \
 '--tail=[]:TAIL:_default' \
@@ -121,7 +126,6 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '--gap-line=[]:GAP_LINE:_default' \
 '--freeze-left=[]:FREEZE_LEFT:_default' \
 '--freeze-right=[]:FREEZE_RIGHT:_default' \
-'--scroll-off=[]:SCROLL_OFF:_default' \
 '--gutter=[]:GUTTER:_default' \
 '--gutter-raw=[]:GUTTER_RAW:_default' \
 '--marker-multi-line=[]:MARKER_MULTI_LINE:_default' \
@@ -129,11 +133,9 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '--list-label=[]:LIST_LABEL:_default' \
 '--list-label-pos=[]:LIST_LABEL_POS:_default' \
 '--info-command=[]:INFO_COMMAND:_default' \
-'--ghost=[]:GHOST:_default' \
 '--input-border=[]:INPUT_BORDER:_default' \
 '--input-label=[]:INPUT_LABEL:_default' \
 '--input-label-pos=[]:INPUT_LABEL_POS:_default' \
-'--preview-label=[]:PREVIEW_LABEL:_default' \
 '--preview-label-pos=[]:PREVIEW_LABEL_POS:_default' \
 '--header-border=[]:HEADER_BORDER:_default' \
 '--header-lines-border=[]:HEADER_LINES_BORDER:_default' \
@@ -148,8 +150,12 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '-e[Run in exact mode]' \
 '--exact[Run in exact mode]' \
 '--regex[Start in regex mode instead of fuzzy-match]' \
+'--ignore-case[Case-insensitive match, alias for --case=ignore]' \
+'--no-ignore-case[Case-sensitive match, alias for --case=respect]' \
+'--smart-case[Smart-case match, alias for --case=smart]' \
 '--no-typos[Disable typo-tolerant matching]' \
 '--normalize[Normalize unicode characters]' \
+'--literal[Do not normalize unicode characters (default), overrides --normalize]' \
 '--last-match[Prefer the last equally scoring match with the Arinae algorithm]' \
 '-m[Enable multiple selection]' \
 '--multi[Enable multiple selection]' \
@@ -171,10 +177,13 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '--ansi[Parse ANSI color codes in input strings]' \
 '--no-info[Alias for --info=hidden]' \
 '--inline-info[Alias for --info=inline]' \
+'--no-spinner[Hide the spinner, alias for --spinner='\'''\'']' \
+'--no-color[Disable colors, alias for --color=bw]' \
 '--no-separator[Disable the horizontal separator]' \
 '--border-no-collapse[Do not collapse adjacent borders into a shared row or column]' \
 '--no-border[Disables all borders, including in tmux/zellij popups]' \
 '--wrap[Wrap items in the item list]' \
+'--no-multi-line[Disable multi-line display of items, overrides --multiline]' \
 '--no-scrollbar[Disable the scrollbar in the item list]' \
 '--read0[Read input delimited by ASCII NUL(\\0) characters]' \
 '--print0[Print output delimited by ASCII NUL(\\0) characters]' \
@@ -193,12 +202,8 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '--man[Generate man page and output it to stdout]' \
 '-x[]' \
 '--extended[]' \
-'--literal[]' \
 '--filepath-word[]' \
 '--no-bold[]' \
-'--phony[]' \
-'--no-color[]' \
-'--no-multi-line[]' \
 '--raw[]' \
 '--track[]' \
 '--no-input[]' \

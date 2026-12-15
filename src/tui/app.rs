@@ -149,6 +149,8 @@ pub struct App {
     pub last_preview_spawn: std::time::Instant,
     /// Whether a preview run was debounced and needs to be retried
     pub pending_preview_run: bool,
+    #[cfg(unix)]
+    popup_zoomed: bool,
     reader_timer: std::time::Instant,
     items_just_updated: bool,
     /// Records if we are scrolling (mouse down on the scrollbar and no mouse up yet)
@@ -236,6 +238,7 @@ impl Widget for &mut App {
                     .separator()
                     .unwrap_or(super::statusline::DEFAULT_SEPARATOR)
                     .to_string(),
+                spinner: self.options.spinner.clone(),
             })
         };
         res |= self.input.render(self.layout.input_area, buf);
@@ -308,6 +311,8 @@ impl Default for App {
             saved_cmd_input: String::new(),
             options: opts,
             cmd: String::new(),
+            #[cfg(unix)]
+            popup_zoomed: false,
             last_header_height: initial_header_height,
             layout_template,
             layout,
@@ -343,6 +348,9 @@ impl App {
         let (mut reader_threads, mut matcher_threads) = thread_pool::partition_threads(*NUM_THREADS);
         if options.flags.contains(&crate::options::FeatureFlag::SingleReader) {
             reader_threads = 1;
+        }
+        if let Some(threads) = options.threads {
+            matcher_threads = usize::from(threads);
         }
         if options.flags.contains(&crate::options::FeatureFlag::SingleMatcher) {
             matcher_threads = 1;
@@ -388,6 +396,8 @@ impl App {
             saved_cmd_input: String::new(),
             options,
             cmd,
+            #[cfg(unix)]
+            popup_zoomed: false,
             last_header_height: initial_header_height,
             layout_template,
             layout,
@@ -802,10 +812,17 @@ impl App {
                 tui.force_full_redraw();
                 self.handle_event(tui, &Event::Render)?;
             }
-            Event::Quit | Event::Close => {
-                tui.exit()?;
-                self.should_quit = true;
+            Event::ToggleZoom => {
+                if tui.is_fullscreen {
+                    #[cfg(unix)]
+                    crate::popup::toggle_zoom(&mut self.popup_zoomed);
+                } else {
+                    tui.toggle_zoom()?;
+                    self.handle_event(tui, &Event::Redraw)?;
+                    self.handle_event(tui, &Event::RunPreview)?;
+                }
             }
+            Event::Quit | Event::Close => self.should_quit = true,
             Event::PreviewReady => {
                 self.preview.mark_ready();
                 // Apply preview offset if configured
@@ -845,20 +862,9 @@ impl App {
                 }
             }
             Event::Resize(cols, rows) => {
-                // We need to manually resize Fixed viewports
-                if !tui.is_fullscreen {
-                    let curr = tui.terminal.get_frame().area();
-                    let _ = tui.terminal.resize(Rect {
-                        x: curr.x,
-                        y: curr.y,
-                        width: *cols,
-                        height: *rows,
-                    });
-                }
-                self.resize(*cols, *rows);
-                if let Err(e) = self.run_preview(tui) {
-                    warn!("error while rerunnig preview after resize: {e}");
-                }
+                tui.resize_inline(*cols, *rows)?;
+                self.handle_event(tui, &Event::Render)?;
+                self.handle_event(tui, &Event::RunPreview)?;
             }
             Event::Mouse(mouse_event) => {
                 let events = self.handle_mouse(*mouse_event)?;
@@ -884,6 +890,13 @@ impl App {
             }
         }
 
+        if self.should_quit && tui.zoomed && tui.no_clear {
+            tui.toggle_zoom()?;
+            self.handle_event(tui, &Event::Redraw)?;
+        }
+        if matches!(event, Event::Quit | Event::Close) {
+            tui.exit()?;
+        }
         Ok(())
     }
     /// Handles new items received from the reader
@@ -1404,6 +1417,7 @@ impl App {
                 self.preview.wrap = !self.preview.wrap;
                 self.needs_render();
             }
+            ToggleZoom => return Ok(vec![Event::ToggleZoom]),
             ToggleSort => {
                 self.options.no_sort = !self.options.no_sort;
                 self.item_list.no_sort = self.options.no_sort;

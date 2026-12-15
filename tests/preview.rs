@@ -205,3 +205,7 @@ mod preview_pty {
         @snap;
     });
 }
+
+insta_test!(preview_label, ["a", "b"], &["--preview", PREVIEW, "--preview-window", "down", "--preview-label", "my label"], {
+    @snap;
+});

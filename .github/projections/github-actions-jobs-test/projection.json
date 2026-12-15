@@ -1,0 +1,21 @@
+{
+  "id": "github-actions-jobs-test",
+  "title": "GitHub Actions jobs: test.yml",
+  "extractor": "github-actions-jobs",
+  "renderer": "github-actions",
+  "inputs": {
+    "workflowPath": ".github/workflows/test.yml"
+  },
+  "presentation": {
+    "versionAttributes": [
+      "ref",
+      "uses",
+      "container",
+      "image",
+      "action"
+    ]
+  },
+  "relevance": [
+    ".github/workflows/test.yml"
+  ]
+}

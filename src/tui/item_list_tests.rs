@@ -533,3 +533,60 @@ fn detach_keeps_old_items_after_pool_clear() {
         assert_eq!(texts(&il), ["item1", "item0"]);
     }
 }
+
+#[test]
+fn scroll_off_keeps_the_cursor_visible_with_tall_neighbors() {
+    let mut il = ItemList::from_texts(&["a", "b1|b2|b3|b4|b5", "c"]);
+    il.multiline = Some("|".into());
+    il.scroll_off = 1;
+    for _ in 0..2 {
+        render_list(&mut il, 20, 5);
+        assert_eq!((il.offset, il.sub_offset), (0, 0));
+    }
+
+    // Snapping back towards the top must leave space for item c.
+    il.current = 2;
+    il.offset = 2;
+    render_list(&mut il, 20, 5);
+    assert_eq!((il.offset, il.sub_offset), (1, 1));
+}
+
+#[test]
+fn scroll_off_keeps_the_multiline_viewport_stable() {
+    let mut il = ItemList::from_texts(&["a", "b", "c1|c2"]);
+    il.multiline = Some("|".into());
+    il.scroll_off = 1;
+    render_list(&mut il, 20, 3);
+    il.current = 1;
+    for _ in 0..3 {
+        render_list(&mut il, 20, 3);
+        assert_eq!((il.offset, il.sub_offset), (1, 0));
+    }
+}
+
+#[test]
+fn scroll_off_keeps_items_around_the_cursor() {
+    let mut il = list(20);
+    il.scroll_off = 2;
+    // Moving down keeps 2 items past the cursor in the 5-row viewport.
+    il.current = 3;
+    render_list(&mut il, 20, 5);
+    assert_eq!(il.offset, 1);
+    // Moving back up keeps 2 items before the cursor.
+    il.offset = 5;
+    il.current = 6;
+    render_list(&mut il, 20, 5);
+    assert_eq!(il.offset, 4);
+    // Near the ends, the viewport does not scroll past the items.
+    il.current = 19;
+    render_list(&mut il, 20, 5);
+    assert_eq!(il.offset, 15);
+    il.current = 0;
+    render_list(&mut il, 20, 5);
+    assert_eq!(il.offset, 0);
+    // A scroll-off larger than half the viewport is capped.
+    il.scroll_off = 100;
+    il.current = 10;
+    render_list(&mut il, 20, 5);
+    assert_eq!(il.offset, 8);
+}

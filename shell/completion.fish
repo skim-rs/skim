@@ -32,6 +32,7 @@ complete -c sk -s c -l cmd -d 'Command to invoke dynamically in interactive mode
 complete -c sk -s I -d 'Replace replstr with the selected item in commands' -r
 complete -c sk -l color -d 'Set color theme' -r
 complete -c sk -l skip-to-pattern -d 'Show the matched pattern at the line start' -r
+complete -c sk -l scroll-off -d 'Number of lines to keep above or below the cursor when scrolling' -r
 complete -c sk -l disable-pattern -d 'Disable items based on this regex pattern' -r
 complete -c sk -l layout -d 'Set layout' -r -f -a "default\t'Display from the bottom of the screen'
 reverse\t'Display from the top of the screen'
@@ -46,6 +47,8 @@ complete -c sk -l multi-selector -d 'Set multi-selected item icon' -r
 complete -c sk -l tabstop -d 'Number of spaces that make up a tab' -r
 complete -c sk -l ellipsis -d 'The characters used to display truncated lines' -r
 complete -c sk -l info -d 'Set matching result count display position' -r
+complete -c sk -l spinner -d 'Characters of the spinner animation, one frame per character' -r
+complete -c sk -l ghost -d 'Ghost text to display when the query is empty' -r
 complete -c sk -l header -d 'Set header, displayed next to the info' -r
 complete -c sk -l header-lines -d 'Number of lines of the input treated as header' -r
 complete -c sk -l separator -d 'Draw a repeating horizontal separator on the status line' -r
@@ -71,6 +74,7 @@ complete -c sk -l cmd-history -d 'Command history file' -r
 complete -c sk -l cmd-history-size -d 'Maximum number of query history entries to keep' -r
 complete -c sk -l preview -d 'Preview command' -r
 complete -c sk -l preview-window -d 'Preview window layout' -r
+complete -c sk -l preview-label -d 'Label to print on the border of the preview window' -r
 complete -c sk -s q -l query -d 'Initial query' -r
 complete -c sk -l cmd-query -d 'Initial query in interactive mode' -r
 complete -c sk -l output-format -d 'Set the output format If set, overrides all print_ options Will be expanded the same way as preview or commands' -r
@@ -96,6 +100,7 @@ show-score\t'Display the item\'s match score before its value in the item list (
 show-index\t'Display the item\'s index before its value in the item list'
 single-reader\t'Limit the reader thread pool to a single thread'
 single-matcher\t'Limit the matcher thread pool to a single thread'"
+complete -c sk -l threads -d 'Number of matcher threads to use (default: 2/3 of the available threads)' -r
 complete -c sk -l hscroll-off -r
 complete -c sk -l jump-labels -r
 complete -c sk -l tail -r
@@ -107,7 +112,6 @@ complete -c sk -l gap -r
 complete -c sk -l gap-line -r
 complete -c sk -l freeze-left -r
 complete -c sk -l freeze-right -r
-complete -c sk -l scroll-off -r
 complete -c sk -l gutter -r
 complete -c sk -l gutter-raw -r
 complete -c sk -l marker-multi-line -r
@@ -115,11 +119,9 @@ complete -c sk -l list-border -r
 complete -c sk -l list-label -r
 complete -c sk -l list-label-pos -r
 complete -c sk -l info-command -r
-complete -c sk -l ghost -r
 complete -c sk -l input-border -r
 complete -c sk -l input-label -r
 complete -c sk -l input-label-pos -r
-complete -c sk -l preview-label -r
 complete -c sk -l preview-label-pos -r
 complete -c sk -l header-border -r
 complete -c sk -l header-lines-border -r
@@ -133,8 +135,12 @@ complete -c sk -l tac -d 'Show results in reverse order'
 complete -c sk -l no-sort -d 'Do not sort the results'
 complete -c sk -s e -l exact -d 'Run in exact mode'
 complete -c sk -l regex -d 'Start in regex mode instead of fuzzy-match'
+complete -c sk -l ignore-case -d 'Case-insensitive match, alias for --case=ignore'
+complete -c sk -l no-ignore-case -d 'Case-sensitive match, alias for --case=respect'
+complete -c sk -l smart-case -d 'Smart-case match, alias for --case=smart'
 complete -c sk -l no-typos -d 'Disable typo-tolerant matching'
 complete -c sk -l normalize -d 'Normalize unicode characters'
+complete -c sk -l literal -d 'Do not normalize unicode characters (default), overrides --normalize'
 complete -c sk -l last-match -d 'Prefer the last equally scoring match with the Arinae algorithm'
 complete -c sk -s m -l multi -d 'Enable multiple selection'
 complete -c sk -l no-multi -d 'Disable multiple selection'
@@ -154,10 +160,13 @@ complete -c sk -l no-height -d 'Disable height (force full screen)'
 complete -c sk -l ansi -d 'Parse ANSI color codes in input strings'
 complete -c sk -l no-info -d 'Alias for --info=hidden'
 complete -c sk -l inline-info -d 'Alias for --info=inline'
+complete -c sk -l no-spinner -d 'Hide the spinner, alias for --spinner=\'\''
+complete -c sk -l no-color -d 'Disable colors, alias for --color=bw'
 complete -c sk -l no-separator -d 'Disable the horizontal separator'
 complete -c sk -l border-no-collapse -d 'Do not collapse adjacent borders into a shared row or column'
 complete -c sk -l no-border -d 'Disables all borders, including in tmux/zellij popups'
 complete -c sk -l wrap -d 'Wrap items in the item list'
+complete -c sk -l no-multi-line -d 'Disable multi-line display of items, overrides --multiline'
 complete -c sk -l no-scrollbar -d 'Disable the scrollbar in the item list'
 complete -c sk -l read0 -d 'Read input delimited by ASCII NUL(\\0) characters'
 complete -c sk -l print0 -d 'Print output delimited by ASCII NUL(\\0) characters'
@@ -173,12 +182,8 @@ complete -c sk -l sync -d 'Synchronous search for multi-staged filtering'
 complete -c sk -l shell-bindings -d 'Generate shell key bindings - only for bash, zsh and fish'
 complete -c sk -l man -d 'Generate man page and output it to stdout'
 complete -c sk -s x -l extended
-complete -c sk -l literal
 complete -c sk -l filepath-word
 complete -c sk -l no-bold
-complete -c sk -l phony
-complete -c sk -l no-color
-complete -c sk -l no-multi-line
 complete -c sk -l raw
 complete -c sk -l track
 complete -c sk -l no-input

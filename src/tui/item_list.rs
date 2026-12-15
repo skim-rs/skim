@@ -126,6 +126,8 @@ pub struct ItemList {
     pub(crate) selector_icon: String,
     pub(crate) multi_select_icon: String,
     cycle: bool,
+    /// Items to keep visible above and below the cursor (`--scroll-off`)
+    pub(crate) scroll_off: usize,
     pub(crate) wrap: bool,
     /// When Some, split item text on this separator and show each part on its own line
     pub(crate) multiline: Option<String>,
@@ -668,6 +670,7 @@ impl SkimWidget for ItemList {
             selector_icon: options.selector_icon.clone(),
             multi_select_icon: options.multi_select_icon.clone(),
             cycle: options.cycle,
+            scroll_off: options.scroll_off,
             wrap: options.wrap_items,
             multiline: options
                 .multiline
@@ -710,13 +713,23 @@ impl SkimWidget for ItemList {
             this.current = this.current.min(this.len() - 1).max(this.reserved);
         }
 
-        if this.current < this.offset {
-            // Cursor moved above the top item: snap to it with no sub-line offset.
-            this.offset = this.current;
+        // `--scroll-off` counts items, not rows, with `--multiline`.
+        let scroll_off = this.scroll_off.min(available_rows.saturating_sub(1) / 2);
+        let top = this.current.saturating_sub(scroll_off).max(this.reserved);
+        if top < this.offset {
+            this.offset = top;
             this.sub_offset = 0;
-        } else {
-            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
         }
+        // Keep the cursor visible even if the lookahead item fills the viewport.
+        let current = this.current;
+        this.current = (current + scroll_off).min(this.len().saturating_sub(1));
+        let (offset, sub_offset) = this.advance_to_fit(available_rows);
+        this.current = current;
+        (this.offset, this.sub_offset) = if offset > current || (offset == current && sub_offset > 0) {
+            this.advance_to_fit(available_rows)
+        } else {
+            (offset, sub_offset)
+        };
         let initial_current = this.selected();
 
         let processed = this.take_processed();

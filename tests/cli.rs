@@ -158,6 +158,32 @@ fn filter_mode_smart_case_ignores_uncased_query_characters() {
 }
 
 #[test]
+fn filter_mode_case_aliases_change_which_items_match() {
+    for (args, expected) in [
+        ("--filter A --no-ignore-case --ignore-case", "A\na\n"),
+        ("--filter a --case=ignore --no-ignore-case", "a\n"),
+        ("--filter A --ignore-case --smart-case", "A\n"),
+        ("--filter a --no-ignore-case --smart-case", "A\na\n"),
+    ] {
+        let (code, stdout, stderr) = run_sk("A\\na\\nb", &format!("--no-sort {args}"));
+        assert_eq!(code, Some(0), "{args}: {stderr}");
+        assert_eq!(stdout, expected, "{args}");
+    }
+}
+
+#[test]
+fn filter_mode_literal_and_normalize_follow_argument_order() {
+    for (flags, expected) in [
+        ("--normalize --literal", "cafe\n"),
+        ("--literal --normalize", "café\ncafe\n"),
+    ] {
+        let (code, stdout, stderr) = run_sk("café\\ncafe\\ntea", &format!("--filter cafe --no-sort {flags}"));
+        assert_eq!(code, Some(0), "{flags}: {stderr}");
+        assert_eq!(stdout, expected, "{flags}");
+    }
+}
+
+#[test]
 fn filter_mode_empty_query_matches_all() {
     let (code, stdout, _) = run_sk("one\\ntwo\\nthree", "-f ''");
     assert_eq!(code, Some(0));

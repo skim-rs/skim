@@ -133,6 +133,85 @@ sk_test!(min_height_grows_inline_viewport, @cmd "for i in {1..20}; do echo min-h
 });
 
 #[test]
+fn toggle_zoom_switches_between_height_area_and_full_screen() -> std::io::Result<()> {
+    let zellij = common::zellij::ZellijController::new_named("togglezoom")?;
+    let is_item = |line: &String, n: u32| line.trim() == n.to_string() || line.trim() == format!("> {n}");
+    zellij.send_keys(&[Str("echo zoom-''marker"), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| line.trim() == "zoom-marker"))?;
+    let command = format!(
+        "seq 1 100 | {}{} --height=6 --info=hidden",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh()
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| is_item(line, 3)) && !lines.iter().any(|line| is_item(line, 12)))?;
+
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| is_item(line, 12)) && !lines.iter().any(|line| line.trim() == "zoom-marker")
+    })?;
+
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| line.trim() == "zoom-marker")
+            && lines.iter().any(|line| is_item(line, 3))
+            && !lines.iter().any(|line| is_item(line, 12))
+    })?;
+
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| lines.iter().any(|line| is_item(line, 12)))?;
+    zellij.send_keys(&[Escape])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| line.trim() == "zoom-marker")
+            && !lines.iter().any(|line| is_item(line, 3) || is_item(line, 12))
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn zoom_restarts_preview_with_new_dimensions() -> std::io::Result<()> {
+    let zellij = common::zellij::ZellijController::new_named("zoompreview")?;
+    let command = format!(
+        "echo a | {}{} --height=6 --min-height=6 --bind=ctrl-g:toggle-zoom --preview 'echo size-$SKIM_PREVIEW_LINES' --preview-window=right:50%",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh()
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| line.contains("size-6")))?;
+    zellij.send_keys(&[Ctrl(&Key('g'))])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| {
+            line.trim_end()
+                .split_once("size-")
+                .and_then(|(_, rows)| rows.parse::<u16>().ok())
+                .is_some_and(|rows| rows > 6)
+        })
+    })?;
+    zellij.send_keys(&[Ctrl(&Key('g'))])?;
+    zellij.until(|lines| lines.iter().any(|line| line.contains("size-6")))?;
+    zellij.send_keys(&[Escape])
+}
+
+#[test]
+fn accepting_while_zoomed_retains_the_final_inline_frame() -> std::io::Result<()> {
+    let zellij = common::zellij::ZellijController::new_named("zoomnoclear")?;
+    let command = format!(
+        "printf '%s\\n' a b | {}{} --height=6 --no-clear --info=hidden --prompt='zoom-''query> '",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh()
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| line.trim() == "> a"))?;
+    zellij.send_keys(&[Alt(&Key('z')), Key('b')])?;
+    zellij.until(|lines| lines.iter().any(|line| line.contains("zoom-query> b")))?;
+    zellij.send_keys(&[Enter])?;
+    zellij.until(|lines| {
+        lines.first().is_some_and(|line| line.trim() == "skim$")
+            && lines.iter().any(|line| line.contains("zoom-query> b"))
+    })
+}
+
+#[test]
 fn library_builder_min_height_child() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("SKIM_MIN_HEIGHT_BUILDER_CHILD").is_none() {
         return Ok(());

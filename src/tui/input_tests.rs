@@ -170,7 +170,28 @@ fn status() -> StatusInfo {
         hscroll_offset: 3,
         start: None,
         inline_separator: " < ".to_string(),
+        spinner: crate::tui::statusline::DEFAULT_SPINNER.to_string(),
     }
+}
+
+#[test]
+fn left_title_without_spinner_frames_has_no_padding() {
+    let mut s = status();
+    s.spinner = String::new();
+    s.show_spinner = true;
+    s.start = Some(Instant::now());
+    assert!(s.left_title().starts_with("42/100"));
+    assert_eq!(s.inline_separator_or_spinner(), " < ");
+}
+
+#[test]
+fn left_title_pads_to_wide_spinner_width() {
+    let mut s = status();
+    s.spinner = "🌑🌒".to_string();
+    assert!(s.left_title().starts_with("   42/100"));
+    s.show_spinner = true;
+    s.start = Some(Instant::now());
+    assert!(s.left_title().starts_with("🌑 42/100"));
 }
 
 #[test]
@@ -425,4 +446,25 @@ fn insert_str_matches_repeated_insert_for_multibyte() {
 
     assert_eq!(by_str.value, by_char.value);
     assert_eq!(by_str.cursor_pos, by_char.cursor_pos);
+}
+
+#[test]
+fn ghost_text_shows_only_on_empty_query() {
+    let options = crate::options::SkimOptionsBuilder::default()
+        .ghost("hint")
+        .build()
+        .unwrap();
+    let mut input = Input::from_options(&options, Arc::new(ColorTheme::default()));
+    let area = Rect::new(0, 0, 20, 1);
+    let row = |input: &mut Input| {
+        let mut buf = Buffer::empty(area);
+        input.render(area, &mut buf);
+        (0..area.width)
+            .map(|x| buf[(x, 0)].symbol().to_string())
+            .collect::<String>()
+    };
+    assert!(row(&mut input).starts_with("> hint"));
+    assert_eq!(input.cursor_pos(), 2);
+    input.insert('x');
+    assert!(row(&mut input).starts_with("> x "));
 }

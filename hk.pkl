@@ -35,6 +35,13 @@ local linters = new Mapping {
       fix = nightlyfy.apply(Builtins.cargo_fmt.fix)
     }
     ["just_format"] = Builtins.just_format
+    // The man page and completions are generated from the CLI definition
+    ["generated_files"] {
+      glob = List("src/**/*.rs", "Cargo.toml", "man/man1/sk.1", "shell/completion.*")
+      check = "just check-generated-files"
+      fix = "just generate-files"
+      stage = List("man/man1/sk.1", "shell/completion.*")
+    }
     ["shellharden"] = (Builtins.shellharden) {
       exclude = List("shell/completion.*")
     }

@@ -3,12 +3,27 @@ alias pr := pr-review
 bump-version version:
     sed -i 's/^version = ".*"/version = "{{ version }}"/' ./Cargo.toml
 
-generate-files:
-    SKIM_DEFAULT_OPTIONS= cargo run -- --man > ./man/man1/sk.1
-    SKIM_DEFAULT_OPTIONS= cargo run -- --shell bash > ./shell/completion.bash
-    SKIM_DEFAULT_OPTIONS= cargo run -- --shell zsh > ./shell/completion.zsh
-    SKIM_DEFAULT_OPTIONS= cargo run -- --shell fish > ./shell/completion.fish
-    SKIM_DEFAULT_OPTIONS= cargo run -- --shell nushell > ./shell/completion.nu
+# Generate the man page and shell completions into `out`
+generate-files out=".":
+    mkdir -p "{{ out }}/man/man1" "{{ out }}/shell"
+    SKIM_DEFAULT_OPTIONS= cargo run -- --man > "{{ out }}/man/man1/sk.1"
+    SKIM_DEFAULT_OPTIONS= cargo run -- --shell bash > "{{ out }}/shell/completion.bash"
+    SKIM_DEFAULT_OPTIONS= cargo run -- --shell zsh > "{{ out }}/shell/completion.zsh"
+    SKIM_DEFAULT_OPTIONS= cargo run -- --shell fish > "{{ out }}/shell/completion.fish"
+    SKIM_DEFAULT_OPTIONS= cargo run -- --shell nushell > "{{ out }}/shell/completion.nu"
+
+# Fail if the generated files differ from what `generate-files` produces
+check-generated-files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    {{ just_executable() }} generate-files "$tmp"
+    status=0
+    for f in $(cd "$tmp" && find . -type f); do
+        diff -u "$f" "$tmp/$f" || status=1
+    done
+    exit "$status"
 
 changelog version:
     git cliff -p CHANGELOG.md -t 'v{{ version }}' -u
