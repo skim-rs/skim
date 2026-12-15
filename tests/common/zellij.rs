@@ -631,7 +631,7 @@ impl ZellijController {
         // Install a deterministic prompt and clear the screen. The keys are
         // buffered by the pane PTY even if bash is still starting up. Re-send on
         // each retry in case the very first keystrokes raced shell startup.
-        let deadline = Instant::now() + budget;
+        // Same `deadline` as the render phase: `budget` bounds the whole attempt.
         let mut last_send: Option<Instant> = None;
         loop {
             // Each copy echoes PROMPT_COMMAND again: re-sending faster than a slow shell (x64 zellij

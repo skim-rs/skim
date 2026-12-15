@@ -205,10 +205,53 @@ jobs:
   clippy:
     runs-on: ${{matrix.runner}}
     strategy:
-      matrix: *matrix
+      matrix: &clippy-matrix
+        build: [linux, linux-arm, macos, macos-intel, windows, windows-arm]
+        include:
+          - build: linux
+            runner: ubuntu-latest
+          - build: linux-arm
+            runner: ubuntu-24.04-arm
+          # Hosted macOS runners are short of capacity: jobs that wait 15 min for one
+          # are cancelled (github.com/orgs/community/discussions/211885). Linting needs
+          # no Mac, so cross-check the macOS targets from Linux instead.
+          - build: macos
+            runner: ubuntu-latest
+            target: aarch64-apple-darwin
+          - build: macos-intel
+            runner: ubuntu-latest
+            target: x86_64-apple-darwin
+          - build: windows
+            runner: windows-latest
+          - build: windows-arm
+            runner: windows-11-arm
     steps:
       - *checkout
       - *toolchain
+      - &cross-setup
+        name: Set up macOS cross-check
+        if: matrix.target
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - &cross-env
+        name: Target macOS
+        if: matrix.target
+        # mimalloc builds C code: Zig ships the macOS headers. cc-rs adds
+        # `--target=<arch>-apple-macosx`, which `zig cc` rejects, so drop its default flags.
+        run: |
+          rustup target add "$TARGET"
+          arch="${TARGET%%-*}"
+          var="${TARGET//-/_}"
+          {
+            echo "CARGO_BUILD_TARGET=$TARGET"
+            echo "CRATE_CC_NO_DEFAULTS=1"
+            echo "CC_$var=zig cc -target $arch-macos"
+            echo "AR_$var=zig ar"
+          } >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
+      # After the cross env: rust-cache keys on CARGO_*/CC_* vars, so each target gets its own cache.
       - *cache
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -225,10 +268,12 @@ jobs:
   clippy-no-default-features:
     runs-on: ${{matrix.runner}}
     strategy:
-      matrix: *matrix
+      matrix: *clippy-matrix
     steps:
       - *checkout
       - *toolchain
+      - *cross-setup
+      - *cross-env
       - *cache
       - name: Run clippy with specific features
         run: |
