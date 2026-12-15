@@ -79,6 +79,42 @@ impl SkimItem for SkimPopupOutput {
     }
 }
 
+/// Value of `$_SKIM_POPUP` inside a Zellij popup
+const ZELLIJ_POPUP: &str = "zellij";
+
+/// Zooms the Zellij popup skim runs in to the whole tab, and back (`toggle-zoom`).
+///
+/// tmux popups cannot be zoomed, so this does nothing outside of a Zellij popup.
+pub(crate) fn toggle_zoom(zoomed: &mut bool) {
+    use std::process::{Command, Stdio};
+
+    if std::env::var("_SKIM_POPUP").as_deref() != Ok(ZELLIJ_POPUP) {
+        return;
+    }
+    let (Ok(pane), Ok(geometry)) = (std::env::var("ZELLIJ_PANE_ID"), std::env::var("_SKIM_POPUP_GEOMETRY")) else {
+        return;
+    };
+    let [x, y, width, height] = if *zoomed {
+        let [x, y, width, height] = geometry.split(',').collect::<Vec<_>>()[..] else {
+            return;
+        };
+        [x, y, width, height]
+    } else {
+        ["0", "0", "100%", "100%"]
+    };
+    if Command::new("zellij")
+        .args(["action", "change-floating-pane-coordinates", "--pane-id", &pane])
+        .args(["-x", x, "-y", y, "--width", width, "--height", height])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        *zoomed = !*zoomed;
+    }
+}
+
 /// Returns true if a compatible multiplexer is running and we are not already in a popup
 /// (`$_SKIM_POPUP`)
 #[must_use]
@@ -208,10 +244,10 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     debug!("build cmd {stripped_shell_cmd}");
 
     // Run downstream sk in tmux
-    let mut popup: Box<dyn SkimPopup> = if zellij::is_available() {
-        ZellijPopup::from_options(opts)
+    let (mut popup, multiplexer): (Box<dyn SkimPopup>, _) = if zellij::is_available() {
+        (ZellijPopup::from_options(opts), ZELLIJ_POPUP)
     } else if tmux::is_available() {
-        TmuxPopup::from_options(opts)
+        (TmuxPopup::from_options(opts), "tmux")
     } else {
         panic!("You shouldn't have been able to get here");
     };
@@ -223,7 +259,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
             popup.add_env(&name, &value);
         }
     }
-    popup.add_env("_SKIM_POPUP", "1");
+    popup.add_env("_SKIM_POPUP", multiplexer);
 
     let status = popup
         .run_and_wait(&stripped_shell_cmd)

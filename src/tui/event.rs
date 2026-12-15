@@ -50,6 +50,8 @@ pub enum Event {
     RunExecute(String, Vec<(String, String)>, Vec<String>),
     /// Redraw the screen
     Redraw,
+    /// Switch between the `--height` area and the full screen
+    ToggleZoom,
     /// Reload with a new command
     Reload(String),
     /// Terminal was resized to (columns, rows)

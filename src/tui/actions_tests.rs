@@ -40,6 +40,7 @@ const NO_ARG_ACTIONS: &[&str] = &[
     "toggle-preview",
     "toggle-preview-wrap",
     "toggle-sort",
+    "toggle-zoom",
     "top",
     "unix-line-discard",
     "unix-word-rubout",

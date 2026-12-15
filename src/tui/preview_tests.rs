@@ -51,6 +51,26 @@ fn image_protocol_uses_halfblocks_picker_when_none_is_provided() {
 }
 
 #[test]
+fn wide_spinner_stays_inside_preview_border() {
+    use super::SkimWidget;
+    use crate::tui::BorderType;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    let mut preview = Preview::default();
+    preview.loading = true;
+    preview.border = BorderType::Rounded;
+    preview.spinner = "🌑".to_string();
+    for width in [3, 4] {
+        let area = Rect::new(0, 0, width, 3);
+        let mut buf = Buffer::empty(area);
+        preview.render(area, &mut buf);
+        assert_eq!(buf[(width - 1, 1)].symbol(), "│");
+        assert_eq!(buf[(1, 1)].symbol(), if width == 3 { " " } else { "🌑" });
+    }
+}
+
+#[test]
 fn content_loads_text_and_resets_scroll() {
     let mut p = Preview::default();
     p.scroll_x = 5;

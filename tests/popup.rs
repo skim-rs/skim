@@ -66,7 +66,7 @@ fn tmux_via_skim_default_options() -> Result<()> {
     // The parent should have opened exactly one popup; the child must not loop back.
     assert!(cmd.starts_with("display-popup"));
     // _SKIM_POPUP must be forwarded so the child knows it is already inside a popup
-    assert!(cmd.contains("_SKIM_POPUP=1"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux"));
 
     Ok(())
 }
@@ -216,4 +216,23 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
     );
 
     Ok(())
+}
+
+/// `toggle-zoom` in a Zellij popup zooms the floating pane to the whole tab, and back.
+#[test]
+fn zellij_popup_toggle_zoom() -> Result<()> {
+    let zellij = ZellijController::new_named("popupzoom")?;
+    let shows = |lines: &[String], n: &str| lines.iter().any(|line| line.trim_end().ends_with(n));
+    let command = format!(
+        "seq 1 100 | {}{} --popup center,40% --info=hidden --no-scrollbar",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh()
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|lines| shows(lines, " 3") && !shows(lines, " 15"))?;
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| shows(lines, " 15"))?;
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| shows(lines, " 3") && !shows(lines, " 15"))?;
+    zellij.send_keys(&[Escape])
 }

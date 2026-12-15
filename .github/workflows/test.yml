@@ -341,7 +341,8 @@ jobs:
         name: Fetch PR target branch
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      - run: cargo public-api diff "${BASE_SHA}..HEAD" --deny removed --deny changed
+      # Private builder fields change the synthetic auto-trait bounds from nightly rustdoc.
+      - run: cargo public-api diff "${BASE_SHA}..HEAD" --omit auto-trait-impls --deny removed --deny changed
         name: Run cargo-public-api
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

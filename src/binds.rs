@@ -245,6 +245,7 @@ pub fn get_default_key_map() -> KeyMap {
     ret.insert(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT), vec![Action::ForwardWord]);
     ret.insert(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT), vec![Action::ScrollLeft(1)]);
     ret.insert(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::ALT), vec![Action::ScrollRight(1)]);
+    ret.insert(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT), vec![Action::ToggleZoom]);
 
     KeyMap(ret)
 }

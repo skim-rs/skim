@@ -98,10 +98,12 @@ impl ZellijPopup {
             .args(["-x", &x.to_string()])
             .args(["-y", &y.to_string()]);
 
-        Self {
+        let mut popup = Self {
             cmd,
             env: String::new(),
-        }
+        };
+        popup.add_env("_SKIM_POPUP_GEOMETRY", &format!("{x},{y},{width},{height}"));
+        popup
     }
 }
 

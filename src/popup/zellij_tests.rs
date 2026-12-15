@@ -183,7 +183,7 @@ fn add_env_appends_to_env_string() {
     let mut popup = ZellijPopup::build(&opts("center"));
     popup.add_env("FOO", "bar");
     popup.add_env("BAZ", "qux");
-    assert_eq!(popup.env, " FOO='bar' BAZ='qux'");
+    assert_eq!(popup.env, " _SKIM_POPUP_GEOMETRY='25%,25%,50%,50%' FOO='bar' BAZ='qux'");
 }
 
 #[test]
