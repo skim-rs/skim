@@ -1,0 +1,21 @@
+{
+  "id": "default-keymap",
+  "title": "sk default key bindings",
+  "extractor": {
+    "sources": [
+      ".github/projections/default-keymap/extract.py"
+    ],
+    "access": "files",
+    "command": [
+      "python3",
+      ".github/projections/default-keymap/extract.py"
+    ]
+  },
+  "renderer": "graph",
+  "tokens": {
+    "estimator": "1"
+  },
+  "relevance": [
+    "src/binds.rs"
+  ]
+}

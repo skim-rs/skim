@@ -1,0 +1,36 @@
+name: Projections
+
+# Own workflow: the PR comment compares a PR run with a master push run of the same workflow,
+# and test.yml runs on PRs only through release.yml.
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  projections:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false # trusted extractors run PR code: keep the token out of .git/config
+      - name: Install rust toolchain
+        run: rustup toolchain install
+      - name: Install nightly toolchain
+        run: rustup toolchain install nightly # rust-public-api uses rustdoc JSON
+      - name: Setup cargo cache
+        uses: Swatinem/rust-cache@v2
+      - uses: githubnext/projections@v0
+        with:
+          trust: true
