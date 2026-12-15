@@ -1,6 +1,6 @@
 ---
 source: tests/keys_interactive.rs
-description: "input: interactive\noptions: -i --cmd true --cmd-query foo bar foo-bar\nafter:\n  @ctrl 'f'\n  @char '|'"
+description: "input: interactive\noptions: -i --cmd true --cmd-query foo bar foo-bar\nafter:\n  @ctrl 'b'\n  @char '|'"
 ---
 "                                                                                "
 "                                                                                "
@@ -25,5 +25,5 @@ description: "input: interactive\noptions: -i --cmd true --cmd-query foo bar foo
 "                                                                                "
 "                                                                                "
 "  0/0                                                                        0/0"
-"c> |f|oo bar foo-bar                                                            "
-cursor: (24, 7)
+"c> ||foo bar foo-bar                                                            "
+cursor: (24, 5)

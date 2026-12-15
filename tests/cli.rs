@@ -145,9 +145,14 @@ fn filter_mode_prints_matches() {
     let (code, stdout, _) = run_sk("apple\\nbanana\\ncherry", "-f a");
     assert_eq!(code, Some(0));
     // 'apple' and 'banana' contain 'a'; 'cherry' does not.
-    assert!(stdout.contains("apple"));
-    assert!(stdout.contains("banana"));
-    assert!(!stdout.contains("cherry"));
+    assert_eq!(stdout, "apple\nbanana\n");
+}
+
+#[test]
+fn filter_mode_no_match_exits_with_status_1() {
+    let (code, stdout, stderr) = run_sk_argv("apple\nbanana\n", &["-f", "zzz"], &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(stdout, "");
 }
 
 #[test]
@@ -187,9 +192,7 @@ fn filter_mode_literal_and_normalize_follow_argument_order() {
 fn filter_mode_empty_query_matches_all() {
     let (code, stdout, _) = run_sk("one\\ntwo\\nthree", "-f ''");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains("one"));
-    assert!(stdout.contains("two"));
-    assert!(stdout.contains("three"));
+    assert_eq!(stdout, "one\ntwo\nthree\n");
 }
 
 #[test]
@@ -197,8 +200,7 @@ fn filter_mode_with_print_query() {
     // --print-query prepends the query line to the output.
     let (code, stdout, _) = run_sk("apple\\nbanana", "-f a --print-query");
     assert_eq!(code, Some(0));
-    let mut lines = stdout.lines();
-    assert_eq!(lines.next(), Some("a"));
+    assert_eq!(stdout, "a\napple\nbanana\n");
 }
 
 #[test]
@@ -206,7 +208,7 @@ fn filter_mode_with_print0() {
     // --print0 separates output records with NUL instead of newline.
     let (code, stdout, _) = run_sk("apple\\nbanana", "-f a --print0");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains('\0'));
+    assert_eq!(stdout, "apple\0banana\0");
 }
 
 #[test]
@@ -215,20 +217,12 @@ fn filter_mode_inverse_query_checks_every_nth_field() {
     // reject an item when ANY of them contains the term, not just the first one.
     let (code, stdout, _) = run_sk_argv("foo bar\nqux bar\n", &["-f", "!foo", "--nth", "1,2"], &[]);
     assert_eq!(code, Some(0));
-    assert!(
-        !stdout.contains("foo bar"),
-        "!foo must exclude 'foo bar' (got {stdout:?})"
-    );
-    assert!(stdout.contains("qux bar"), "!foo must keep 'qux bar' (got {stdout:?})");
+    assert_eq!(stdout, "qux bar\n");
 
     // The term sitting in the second field must be caught too.
     let (code, stdout, _) = run_sk_argv("bar foo\nbar qux\n", &["-f", "!foo", "--nth", "1,2"], &[]);
     assert_eq!(code, Some(0));
-    assert!(
-        !stdout.contains("bar foo"),
-        "!foo must exclude 'bar foo' (got {stdout:?})"
-    );
-    assert!(stdout.contains("bar qux"), "!foo must keep 'bar qux' (got {stdout:?})");
+    assert_eq!(stdout, "bar qux\n");
 }
 
 #[test]
@@ -278,7 +272,7 @@ fn nth_index_past_i32_does_not_fall_back_to_field_1() {
         let (code, out, err) = run_sk_argv("a b c", &["-1", "-q", "a", "--output-format", placeholder], &[]);
         assert_eq!(code, Some(0), "{placeholder}: stderr: {err}");
         assert_eq!(err, "", "{placeholder} should not error");
-        assert_eq!(out.trim_end(), "", "{placeholder} should render an empty field");
+        assert_eq!(out, "\n", "{placeholder} should render an empty field");
     }
 }
 
@@ -305,7 +299,7 @@ fn select_1_with_output_format() {
     // --output-format renders the selected item through the printf branch.
     let (code, stdout, _) = run_sk("1\\n2\\n3", "--select-1 -q 3 --output-format '{}'");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains('3'));
+    assert_eq!(stdout, "3\n");
 }
 
 #[test]
@@ -315,10 +309,7 @@ fn filter_mode_output_format_current_item_is_empty() {
     // token expands to nothing — only the trailing record separator is emitted.
     let (code, stdout, _) = run_sk("apple\\nbanana", "-f a --output-format '{}'");
     assert_eq!(code, Some(0));
-    assert!(
-        stdout.trim().is_empty(),
-        "`{{}}` has no current item in filter mode (got {stdout:?})"
-    );
+    assert_eq!(stdout, "\n", "`{{}}` has no current item in filter mode");
 }
 
 #[test]
@@ -327,31 +318,20 @@ fn filter_mode_output_format_all_items_token() {
     // there is no single current item.
     let (code, stdout, _) = run_sk("apple\\nbanana\\ncherry", "-f a --output-format '{+}'");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains("apple"), "got {stdout:?}");
-    assert!(stdout.contains("banana"), "got {stdout:?}");
-    assert!(
-        !stdout.contains("cherry"),
-        "non-matching item must be excluded (got {stdout:?})"
-    );
+    assert_eq!(stdout, "apple banana\n");
 }
 
 #[test]
 fn select_1_writes_history_file() {
-    use std::io::Read;
     // A history file records the query on exit (covers write_history_to_file in
     // the real binary).
-    let hist = std::env::temp_dir().join(format!("sk_hist_{}", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let hist = dir.path().join("history");
     let hist_path = hist.to_str().unwrap();
     // Pass argv explicitly: the temp path may contain spaces on some platforms.
     let (code, _stdout, _) = run_sk_argv("1\\n2\\n3", &["--select-1", "-q", "3", "--history", hist_path], &[]);
     assert_eq!(code, Some(0));
-    let mut contents = String::new();
-    std::fs::File::open(&hist)
-        .expect("history file should exist")
-        .read_to_string(&mut contents)
-        .unwrap();
-    assert!(contents.contains('3'));
-    let _ = std::fs::remove_file(&hist);
+    assert_eq!(std::fs::read_to_string(&hist).unwrap(), "3");
 }
 
 #[test]
@@ -359,14 +339,15 @@ fn select_1_print_current() {
     // --print-current prints the current item line before the selected items.
     let (code, stdout, _) = run_sk("1\\n2\\n3", "--select-1 -q 3 --print-current");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains('3'));
+    assert_eq!(stdout, "3\n3\n");
 }
 
 #[test]
 fn log_file_initializes_logger() {
     // --log-file routes env_logger to a file (covers init_logger's Pipe target
     // and builder). SKIM_LOG=trace makes the run actually emit records.
-    let log = std::env::temp_dir().join(format!("sk_log_{}", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sk.log");
     let log_path = log.to_str().unwrap();
     let (code, _stdout, _) = run_sk_argv(
         "1\\n2\\n3",
@@ -376,7 +357,6 @@ fn log_file_initializes_logger() {
     assert_eq!(code, Some(0));
     // The log file was created by the file target.
     assert!(std::fs::read_to_string(&log).unwrap().contains("TRACE"));
-    let _ = std::fs::remove_file(&log);
 }
 
 #[test]
@@ -384,7 +364,8 @@ fn shell_completion_bash() {
     // --shell bash generates a completion script and exits 0 without reading stdin.
     let (code, stdout, _) = run_sk("", "--shell bash");
     assert_eq!(code, Some(0));
-    assert!(!stdout.is_empty());
+    assert!(stdout.starts_with("_sk()"));
+    assert!(stdout.contains("complete -F _sk"));
 }
 
 #[test]
@@ -392,7 +373,8 @@ fn shell_completion_with_key_bindings() {
     // --shell zsh together with --shell-bindings emits bindings too.
     let (code, stdout, _) = run_sk("", "--shell zsh --shell-bindings");
     assert_eq!(code, Some(0));
-    assert!(!stdout.is_empty());
+    assert!(stdout.starts_with("#compdef sk"));
+    assert!(stdout.contains("__skimcmd"));
 }
 
 #[test]
@@ -400,7 +382,7 @@ fn man_page_generation() {
     // --man writes the man page to stdout and exits 0.
     let (code, stdout, _) = run_sk("", "--man");
     assert_eq!(code, Some(0));
-    assert!(stdout.contains(".TH") || stdout.to_lowercase().contains("skim"));
+    assert!(stdout.contains(".TH sk 1"));
 }
 
 #[test]
@@ -412,21 +394,28 @@ fn select_1_prints_all_metadata_flags() {
         "--select-1 -q 3 --print-query --print-cmd --print-header --print-score",
     );
     assert_eq!(code, Some(0));
-    assert!(stdout.contains('3'));
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 5, "got {stdout:?}");
+    assert_eq!(lines[0], "3");
+    assert_eq!(lines[1], skim::SKIM_DEFAULT_COMMAND);
+    assert_eq!(lines[2], "");
+    assert_eq!(lines[3], "3");
+    assert!(lines[4].parse::<i32>().is_ok(), "score line: {:?}", lines[4]);
 }
 
 #[test]
 fn version_flag_exits_zero() {
     let (code, stdout, _) = run_sk("", "--version");
     assert_eq!(code, Some(0));
-    assert!(stdout.to_lowercase().contains("sk") || !stdout.is_empty());
+    assert_eq!(stdout, format!("sk {}\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
 fn help_flag_exits_zero() {
     let (code, stdout, _) = run_sk("", "--help");
     assert_eq!(code, Some(0));
-    assert!(!stdout.is_empty());
+    assert!(stdout.contains("Usage: sk"));
+    assert!(stdout.contains("--filter"));
 }
 
 #[test]

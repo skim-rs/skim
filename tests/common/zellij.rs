@@ -34,7 +34,7 @@ use std::io::{ErrorKind, Read, Result, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -90,12 +90,13 @@ default_shell "{shell}"
 /// for the session name — Zellij then rejects *every* session with "session name
 /// must be less than 0 characters" (zellij-org/zellij#4211) and the client exits
 /// before it attaches. Forcing a short base (`/tmp`) keeps the whole path well
-/// under the cap on Linux and macOS alike.
+/// under the cap on Linux and macOS alike. The PID keeps parallel test binaries
+/// and stale directories from different users from colliding.
 fn zellij_socket_dir() -> Result<std::path::PathBuf> {
     #[cfg(unix)]
-    let dir = std::path::PathBuf::from("/tmp/skim-zj");
+    let dir = std::path::PathBuf::from(format!("/tmp/skim-zj-{}", std::process::id()));
     #[cfg(not(unix))]
-    let dir = std::env::temp_dir().join("skim-zj");
+    let dir = std::env::temp_dir().join(format!("skim-zj-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -353,8 +354,9 @@ fn io_err<E: std::fmt::Display>(e: E) -> std::io::Error {
 }
 
 impl ZellijController {
-    fn zellij_bin() -> std::path::PathBuf {
-        which("zellij").expect("Please install zellij (>= 0.44) to $PATH")
+    fn zellij_bin() -> &'static Path {
+        static BIN: OnceLock<std::path::PathBuf> = OnceLock::new();
+        BIN.get_or_init(|| which("zellij").expect("Please install zellij (>= 0.44) to $PATH"))
     }
 
     /// Run `zellij <args>` with no session targeting and return stdout lines.
@@ -662,13 +664,17 @@ impl ZellijController {
     /// terminal bytes a real terminal would deliver.
     pub fn send_keys(&self, keys: &[Keys]) -> std::io::Result<()> {
         print!("typing `");
+        let mut bytes = Vec::new();
         for key in keys {
-            let mut bytes = Vec::new();
             key.encode(&mut bytes);
-            self.write_bytes(&bytes)?;
             print!("{key}");
         }
         println!("`");
+        // One `action write` per call instead of one per key: same byte stream,
+        // far fewer zellij CLI spawns.
+        if !bytes.is_empty() {
+            self.write_bytes(&bytes)?;
+        }
         Ok(())
     }
 
@@ -707,20 +713,35 @@ impl ZellijController {
     where
         F: Fn(&[String]) -> bool,
     {
-        match wait(|| {
-            let lines = self.capture()?;
+        // Poll the screen directly instead of going through `capture()`, whose
+        // own `wait` would nest two 20s budgets and re-dump the screen on timeout.
+        let last_lines = std::cell::RefCell::new(Vec::new());
+        let last_error = std::cell::RefCell::new(None);
+        wait(|| {
+            let dump = match self.action(&["dump-screen"]) {
+                Ok(dump) => dump,
+                Err(e) => {
+                    *last_error.borrow_mut() = Some(e.to_string());
+                    return Err(std::io::Error::other("failed to read screen"));
+                }
+            };
+            let lines = Self::to_lines(&dump);
             if pred(&lines) {
-                return Ok(true);
+                Ok(())
+            } else {
+                *last_lines.borrow_mut() = lines;
+                Err(std::io::Error::other("pred not matched"))
             }
-            Err(std::io::Error::other("pred not matched"))
-        }) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(std::io::Error::other(self.capture()?.join("\n"))),
-            _ => Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                self.capture()?.join("\n"),
-            )),
-        }
+        })
+        .map_err(|err| {
+            let lines = last_lines.into_inner();
+            let detail = if lines.is_empty() {
+                last_error.into_inner().unwrap_or_else(|| err.to_string())
+            } else {
+                lines.join("\n")
+            };
+            std::io::Error::new(std::io::ErrorKind::TimedOut, detail)
+        })
     }
 
     /// Capture skim output without ANSI sequences

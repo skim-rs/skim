@@ -322,6 +322,7 @@ mod tests {
         let area = Rect::new(0, 0, 20, 3);
         let mut buf = Buffer::empty(area);
         // Exercises the blank-line padding branch for an empty header.
-        let _ = header.render(area, &mut buf);
+        header.render(area, &mut buf);
+        assert_eq!(buffer_text(&buf).trim(), "");
     }
 }

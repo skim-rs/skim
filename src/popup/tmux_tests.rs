@@ -23,18 +23,21 @@ fn opts_with_name(popup: &str, label: &str) -> crate::SkimOptions {
 }
 
 #[test]
-fn border_none_does_not_panic() {
-    // Ensure each BorderType variant can be passed without panicking.
-    for border in [
-        crate::tui::BorderType::Plain,
-        crate::tui::BorderType::Rounded,
-        crate::tui::BorderType::Thick,
-        crate::tui::BorderType::Double,
+fn border_variants_map_to_tmux_borders() {
+    use crate::tui::BorderType;
+    for (border, expected) in [
+        (BorderType::ForceOff, "none"),
+        (BorderType::None, "single"),
+        (BorderType::Plain, "single"),
+        (BorderType::Rounded, "rounded"),
+        (BorderType::Thick, "heavy"),
+        (BorderType::Double, "double"),
+        (BorderType::LightDoubleDashed, "double"),
     ] {
-        let _ = TmuxPopup::build(&opts_with_border("center", border));
+        let popup = TmuxPopup::build(&opts_with_border("center", border));
+        let a = args(&popup);
+        assert_eq!(get_flag(&a, "-b"), Some(expected), "border {border:?}");
     }
-    // No border option
-    let _ = TmuxPopup::build(&opts("center"));
 }
 
 fn args(popup: &TmuxPopup) -> Vec<String> {

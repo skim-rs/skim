@@ -552,9 +552,9 @@ fn navigation_in_bottom_to_top_layout() {
     let _ = render(&mut app, 40, 6);
 
     act(&mut app, Action::Down(2));
+    assert_eq!(app.item_list.current, 0);
     act(&mut app, Action::Up(1));
-    // Selection stays within bounds after inverted navigation.
-    assert!(app.item_list.current < app.item_list.len());
+    assert_eq!(app.item_list.current, 1);
 }
 
 #[test]
@@ -1603,6 +1603,7 @@ fn render_with_margins_larger_than_the_screen() {
         .unwrap();
     let mut app = App::from_options(options, Arc::new(crate::theme::ColorTheme::default()), String::new());
     let _ = render(&mut app, 80, 24);
+    assert_eq!(app.layout.list_area.height, 0);
 }
 
 #[test]
@@ -1756,6 +1757,12 @@ fn run_preview_callback_with_no_items() {
     let mut tui = test_tui();
     // No selection and nothing selected → empty selection vector branch.
     app.run_preview(&mut tui).unwrap();
+    app.preview.thread_handle.take().unwrap().join().unwrap();
+    let content = app.preview.content.read().unwrap();
+    let crate::tui::preview::PreviewContent::Text(text) = &*content else {
+        panic!("expected text preview");
+    };
+    assert_eq!(text.lines[0].to_string(), "count=0");
 }
 
 #[test]
@@ -1876,6 +1883,9 @@ fn handle_event_render_draws_without_error() {
     let mut app = app_with_items(&["alpha", "beta"]);
     let mut tui = test_tui();
     app.handle_event(&mut tui, &Event::Render).unwrap();
+    let rendered = buffer_to_string(tui.backend().buffer());
+    assert!(rendered.contains("alpha"), "got {rendered:?}");
+    assert!(rendered.contains("beta"), "got {rendered:?}");
 }
 
 #[test]
@@ -1891,6 +1901,9 @@ fn handle_event_invalid_input_is_noop() {
     let mut app = App::default();
     let mut tui = test_tui();
     app.handle_event(&mut tui, &Event::InvalidInput).unwrap();
+    assert_eq!(app.input.value, "");
+    assert!(!app.should_quit);
+    assert!(drain_events(&mut tui).is_empty());
 }
 
 #[test]
@@ -1913,23 +1926,47 @@ fn handle_event_run_preview_is_ok() {
     let mut tui = test_tui();
     // No preview configured → run_preview is a no-op but must not error.
     app.handle_event(&mut tui, &Event::RunPreview).unwrap();
+    assert!(app.preview.thread_handle.is_none());
+    assert!(!app.preview.is_loading());
+    assert!(drain_events(&mut tui).is_empty());
 }
 
 #[test]
 fn handle_event_preview_ready_marks_ready() {
+    use crate::tui::PreviewCallback;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let rx = Arc::new(std::sync::Mutex::new(rx));
     let mut app = App::default();
-    app.preview.mark_ready();
+    app.options.preview_window.offset = Some("+2".to_string());
+    app.options.preview_fn = Some(PreviewCallback::from(move |_| {
+        let _ = rx.lock().unwrap().recv();
+        Vec::new()
+    }));
+    app.last_preview_spawn = past_instant(Duration::from_secs(1));
     let mut tui = test_tui();
+    app.run_preview(&mut tui).unwrap();
+    assert!(app.preview.is_loading());
+
+    app.needs_render.store(false, Ordering::Relaxed);
     app.handle_event(&mut tui, &Event::PreviewReady).unwrap();
     assert!(!app.preview.is_loading());
+    assert_eq!(app.preview.scroll_y, 1);
+    assert!(app.needs_render.load(Ordering::Relaxed));
+
+    tx.send(()).unwrap();
+    app.preview.thread_handle.take().unwrap().join().unwrap();
 }
 
 #[test]
 fn handle_event_clear_clears_backend() {
     let mut app = app_with_items(&["a"]);
     let mut tui = test_tui();
+    app.handle_event(&mut tui, &Event::Render).unwrap();
+    assert!(buffer_to_string(tui.backend().buffer()).contains('a'));
     app.handle_event(&mut tui, &Event::Clear).unwrap();
+    assert!(!buffer_to_string(tui.backend().buffer()).contains('a'));
     app.handle_event(&mut tui, &Event::Redraw).unwrap();
+    assert!(buffer_to_string(tui.backend().buffer()).contains('a'));
 }
 
 #[test]
@@ -1965,10 +2002,11 @@ fn mouse_scroll_up_and_down_move_selection() {
     let mut tui = test_tui();
 
     // Each wheel step asks for a render: the wheel does not go through `Event::Action`.
-    for kind in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+    for (kind, expected) in [(MouseEventKind::ScrollUp, 1), (MouseEventKind::ScrollDown, 0)] {
         app.needs_render.store(false, Ordering::Relaxed);
         app.handle_event(&mut tui, &Event::Mouse(mouse(kind, 1, 1))).unwrap();
         assert!(app.needs_render.load(Ordering::Relaxed));
+        assert_eq!(app.item_list.current, expected, "{kind:?}");
     }
 }
 
@@ -1982,7 +2020,13 @@ fn mouse_left_click_selects_item_row() {
     // Click a row inside the list area.
     let click = mouse(MouseEventKind::Down(MouseButton::Left), inner.x, inner.y);
     app.handle_event(&mut tui, &Event::Mouse(click)).unwrap();
+    assert_ne!(app.item_list.current, 0);
     assert!(!app.currently_scrolling);
+    assert!(
+        drain_events(&mut tui)
+            .iter()
+            .any(|event| matches!(event, Event::RunPreview))
+    );
 }
 
 #[test]
@@ -2017,23 +2061,23 @@ fn mouse_scroll_over_preview_area_scrolls_preview() {
     let _ = render(&mut app, 80, 24);
     let mut tui = test_tui();
 
-    if let Some(preview_area) = app.layout.preview_area {
-        let pos_col = preview_area.x + preview_area.width / 2;
-        let pos_row = preview_area.y + preview_area.height / 2;
-        // Scrolling over the preview area routes to the preview, not the list.
-        app.handle_event(
-            &mut tui,
-            &Event::Mouse(mouse(MouseEventKind::ScrollUp, pos_col, pos_row)),
-        )
-        .unwrap();
-        app.handle_event(
-            &mut tui,
-            &Event::Mouse(mouse(MouseEventKind::ScrollDown, pos_col, pos_row)),
-        )
-        .unwrap();
-        // The scroll-down advanced the preview viewport.
-        assert!(app.preview.scroll_y > 0);
-    }
+    let preview_area = app.layout.preview_area.expect("preview area should exist");
+    let pos_col = preview_area.x + preview_area.width / 2;
+    let pos_row = preview_area.y + preview_area.height / 2;
+    // Scrolling over the preview area routes to the preview, not the list.
+    app.handle_event(
+        &mut tui,
+        &Event::Mouse(mouse(MouseEventKind::ScrollUp, pos_col, pos_row)),
+    )
+    .unwrap();
+    app.handle_event(
+        &mut tui,
+        &Event::Mouse(mouse(MouseEventKind::ScrollDown, pos_col, pos_row)),
+    )
+    .unwrap();
+    // The scroll-down advanced the preview viewport.
+    assert!(app.preview.scroll_y > 0);
+    assert_eq!(app.item_list.current, 0);
 }
 
 /// A left mouse-button press at the given cell.
@@ -2117,6 +2161,8 @@ fn mouse_other_event_is_ignored() {
     // Moving the mouse (no button) falls through to the ignore arm.
     app.handle_event(&mut tui, &Event::Mouse(mouse(MouseEventKind::Moved, 1, 1)))
         .unwrap();
+    assert_eq!(app.item_list.current, 0);
+    assert!(drain_events(&mut tui).is_empty());
 }
 
 /// Build a bordered list whose items overflow the visible rows, so the
@@ -2468,6 +2514,7 @@ fn run_preview_spawns_command() {
     let mut tui = test_tui();
     // The Command preview spawns a PTY child without error.
     app.run_preview(&mut tui).unwrap();
+    assert!(app.preview.thread_handle.is_some());
     app.preview.kill();
 }
 

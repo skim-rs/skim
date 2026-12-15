@@ -214,12 +214,13 @@ fn append_clears_stale_flag() {
     assert_eq!(il.count(), 3);
 }
 
-fn render_list(il: &mut ItemList, w: u16, h: u16) {
+fn render_list(il: &mut ItemList, w: u16, h: u16) -> ratatui::buffer::Buffer {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
     il.render(area, &mut buf);
+    buf
 }
 
 #[test]
@@ -434,8 +435,13 @@ fn render_prepend_follows_head_or_preserves_focus_away_from_head() {
 fn render_empty_list_does_not_panic() {
     let mut il = ItemList::default();
     il.height = 5;
-    render_list(&mut il, 20, 5);
+    let buf = render_list(&mut il, 20, 5);
     assert!(il.is_empty());
+    for y in 0..5 {
+        for x in 0..20 {
+            assert_eq!(buf[(x, y)].symbol(), " ");
+        }
+    }
 }
 
 #[test]
