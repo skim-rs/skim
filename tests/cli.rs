@@ -51,12 +51,12 @@ fn run_sk_argv(pipe_input: &str, argv: &[&str], envs: &[(&str, &str)]) -> (Optio
             .replace("\\n", "\n")
             .replace("\\t", "\t")
             .replace("\\0", "\0");
-        child
-            .stdin
-            .take()
-            .expect("stdin piped")
-            .write_all(input.as_bytes())
-            .expect("write stdin");
+        // `sk` can exit before it reads stdin (e.g. on an option error), so a broken pipe is fine.
+        if let Err(e) = child.stdin.take().expect("stdin piped").write_all(input.as_bytes())
+            && e.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            panic!("write stdin: {e}");
+        }
     }
     let out = child.wait_with_output().expect("failed to wait on sk");
     (

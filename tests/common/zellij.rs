@@ -143,12 +143,22 @@ const ZELLIJ_CMD_TIMEOUT: Duration = Duration::from_secs(8);
 /// session) fails in seconds rather than minutes.
 const WAIT_BUDGET: Duration = Duration::from_secs(20);
 
-/// Budget for the pane's *first* render (see [`ZellijController::wait_ready`]).
-/// Larger than [`WAIT_BUDGET`]: on a cold macOS/Windows runner the Zellij server
-/// extracts its bundled plugin assets and starts a shell on first use, which can
-/// take considerably longer than a warm session's steady-state calls. Bounded so
-/// a genuinely dead session still fails within a minute rather than hanging.
-const FIRST_RENDER_BUDGET: Duration = Duration::from_secs(60);
+/// Budget for each startup phase of a session (see
+/// [`ZellijController::wait_ready`]), one entry per spawn attempt.
+///
+/// A healthy session renders in well under a second, but Zellij's startup
+/// handshake sometimes wedges a session that will never render (seen on the
+/// Linux CI runners as tests that pass after exactly one full budget). The
+/// first attempts therefore give up quickly and respawn. The later attempts keep
+/// the long budget: on a cold macOS/Windows runner the Zellij server extracts
+/// its bundled plugin assets and starts a shell on first use, which can take
+/// far longer than a warm session.
+const SPAWN_BUDGETS: [Duration; 4] = [
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+];
 
 /// Cap on how many bytes of the Zellij client's PTY output we retain for
 /// diagnostics (the tail is the most useful part — recent errors, the shell
@@ -165,13 +175,6 @@ const DSR_CPR_REQUEST: &[u8] = b"\x1b[6n";
 /// at the bottom-right of the 24x80 pane (`ESC [ 24 ; 80 R`), i.e. reporting a
 /// 24x80 terminal to the client's size probe.
 const CPR_REPLY: &[u8] = b"\x1b[24;80R";
-
-/// How many times to (re)spawn the Zellij session before giving up. Zellij's
-/// client/server handshake is occasionally racy at startup — the client dies
-/// with "Received empty unknown from server" and the session never renders. This
-/// is rare on Linux but frequent on the cold macOS/Windows runners, so a fresh
-/// session is spawned instead of failing the test outright.
-const SESSION_SPAWN_ATTEMPTS: usize = 4;
 
 /// Poll `pred` until it succeeds or [`WAIT_BUDGET`] elapses. On timeout the most
 /// recent error returned by `pred` is surfaced, so a persistent failure keeps its
@@ -401,7 +404,7 @@ impl ZellijController {
     /// clean, deterministic prompt. The session is torn down on drop.
     ///
     /// Zellij's startup handshake is occasionally racy (see
-    /// [`SESSION_SPAWN_ATTEMPTS`]); a session that dies before it renders is torn
+    /// [`SPAWN_BUDGETS`]); a session that dies before it renders is torn
     /// down and a fresh one is spawned, up to that many attempts.
     pub fn new_named(name: &str) -> Result<Self> {
         // Keep session names short: Zellij caps them (~36 chars) and they also
@@ -411,10 +414,17 @@ impl ZellijController {
         let sanitized: String = name.chars().filter(char::is_ascii_alphanumeric).take(10).collect();
 
         let mut last_err: Option<std::io::Error> = None;
-        for _ in 0..SESSION_SPAWN_ATTEMPTS {
-            match Self::spawn_once(&sanitized) {
+        // Zellij's client/server handshake is occasionally racy at startup: the
+        // client dies ("Received empty unknown from server") or the session never
+        // renders. Spawn a fresh session instead of failing the test outright.
+        for (attempt, budget) in SPAWN_BUDGETS.into_iter().enumerate() {
+            match Self::spawn_once(&sanitized, budget) {
                 Ok(controller) => return Ok(controller),
-                Err(e) => last_err = Some(e),
+                Err(e) => {
+                    // Shown with the test output if the test fails later.
+                    println!("zellij spawn attempt {} failed: {e}", attempt + 1);
+                    last_err = Some(e);
+                }
             }
             // The failed attempt's controller has been dropped here, tearing the
             // dead session down before the next attempt spawns a fresh one.
@@ -426,7 +436,7 @@ impl ZellijController {
     /// Returns the wired-up controller on success; on failure the transient
     /// controller is dropped (cleaning up the session) and the error is returned
     /// so [`new_named`](Self::new_named) can retry with a fresh session.
-    fn spawn_once(sanitized: &str) -> Result<Self> {
+    fn spawn_once(sanitized: &str, budget: Duration) -> Result<Self> {
         let suffix: String = rand::rng().sample_iter(&Alphanumeric).take(6).map(char::from).collect();
         // Kept short on purpose — see `new_named` and `zellij_socket_dir`.
         let session = if sanitized.is_empty() {
@@ -529,7 +539,7 @@ impl ZellijController {
             client_output,
             client_exited,
         };
-        controller.wait_ready()?;
+        controller.wait_ready(budget)?;
         Ok(controller)
     }
 
@@ -576,12 +586,12 @@ impl ZellijController {
 
     /// Block until the session server and pane are up and a clean, deterministic
     /// shell prompt is showing.
-    fn wait_ready(&self) -> Result<()> {
+    fn wait_ready(&self, budget: Duration) -> Result<()> {
         // Session server + pane are up once a screen dump comes back non-empty.
-        // Give this its own (longer) budget for cold-start runners, and on each
+        // `budget` grows per spawn attempt (see `SPAWN_BUDGETS`). On each
         // empty poll nudge the client's terminal size so the server always has a
         // non-zero pane geometry to render into.
-        let deadline = Instant::now() + FIRST_RENDER_BUDGET;
+        let deadline = Instant::now() + budget;
         let mut wide = false;
         loop {
             if let Ok(dump) = self.action(&["dump-screen"])
@@ -604,7 +614,7 @@ impl ZellijController {
                     ErrorKind::WouldBlock,
                     format!(
                         "pane not rendered within {:?}. zellij client output tail:\n{}",
-                        FIRST_RENDER_BUDGET,
+                        budget,
                         self.client_output_tail()
                     ),
                 ));
@@ -621,7 +631,7 @@ impl ZellijController {
         // Install a deterministic prompt and clear the screen. The keys are
         // buffered by the pane PTY even if bash is still starting up. Re-send on
         // each retry in case the very first keystrokes raced shell startup.
-        let deadline = Instant::now() + FIRST_RENDER_BUDGET;
+        let deadline = Instant::now() + budget;
         let mut last_send: Option<Instant> = None;
         loop {
             // Each copy echoes PROMPT_COMMAND again: re-sending faster than a slow shell (x64 zellij
@@ -652,7 +662,7 @@ impl ZellijController {
                     ErrorKind::WouldBlock,
                     format!(
                         "shell prompt did not come up within {:?}. zellij client output tail:\n{}",
-                        FIRST_RENDER_BUDGET,
+                        budget,
                         self.client_output_tail()
                     ),
                 ));
