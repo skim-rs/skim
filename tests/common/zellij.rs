@@ -190,7 +190,7 @@ where
                 }
             }
         }
-        sleep(Duration::from_millis(10));
+        sleep(Duration::from_millis(5));
     }
 }
 
@@ -229,7 +229,7 @@ fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<(Vec<u8>, 
                 let _ = child.wait();
                 break None;
             }
-            Ok(None) => sleep(Duration::from_millis(20)),
+            Ok(None) => sleep(Duration::from_millis(5)),
             Err(e) => {
                 // Can't poll the child; don't leave it or the reader threads dangling.
                 let _ = child.kill();
@@ -612,7 +612,7 @@ impl ZellijController {
             // Toggle the width so every poll delivers a fresh resize event.
             self.resize_client(if wide { Self::COLS + 1 } else { Self::COLS });
             wide = !wide;
-            sleep(Duration::from_millis(100));
+            sleep(Duration::from_millis(20));
         }
         // Settle on the canonical size before the tests read the pane.
         self.resize_client(Self::COLS);
@@ -656,7 +656,7 @@ impl ZellijController {
                     ),
                 ));
             }
-            sleep(Duration::from_millis(50));
+            sleep(Duration::from_millis(20));
         }
     }
 
