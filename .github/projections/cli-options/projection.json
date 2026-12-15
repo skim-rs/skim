@@ -1,0 +1,21 @@
+{
+  "id": "cli-options",
+  "title": "sk CLI options by help heading",
+  "extractor": {
+    "sources": [
+      ".github/projections/cli-options/extract.py"
+    ],
+    "access": "files",
+    "command": [
+      "python3",
+      ".github/projections/cli-options/extract.py"
+    ]
+  },
+  "renderer": "graph",
+  "tokens": {
+    "estimator": "1"
+  },
+  "relevance": [
+    "src/options.rs"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "rust-public-api",
+  "title": "Rust public API",
+  "extractor": "rust-public-api",
+  "comparator": "api-compatibility",
+  "renderer": "api",
+  "execution": {
+    "environment": [
+      "HOME",
+      "USERPROFILE",
+      "RUSTUP_HOME",
+      "CARGO_HOME"
+    ]
+  },
+  "inputs": {
+    "toolchain": "nightly"
+  },
+  "presentation": {
+    "versionAttributes": [
+      "value"
+    ]
+  },
+  "relevance": [
+    "**/*.rs",
+    "**/Cargo.toml"
+  ]
+}
