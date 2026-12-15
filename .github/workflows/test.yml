@@ -214,9 +214,7 @@ jobs:
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   rustfmt:
-    runs-on: ${{matrix.runner}}
-    strategy:
-      matrix: *matrix
+    runs-on: ubuntu-latest
     steps:
       - *checkout
       - *toolchain
