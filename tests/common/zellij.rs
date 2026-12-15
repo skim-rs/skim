@@ -631,7 +631,8 @@ impl ZellijController {
         // Install a deterministic prompt and clear the screen. The keys are
         // buffered by the pane PTY even if bash is still starting up. Re-send on
         // each retry in case the very first keystrokes raced shell startup.
-        // Same `deadline` as the render phase: `budget` bounds the whole attempt.
+        // Own deadline: a slow cold start can use most of the render budget.
+        let deadline = Instant::now() + budget;
         let mut last_send: Option<Instant> = None;
         loop {
             // Each copy echoes PROMPT_COMMAND again: re-sending faster than a slow shell (x64 zellij
@@ -642,7 +643,11 @@ impl ZellijController {
                 )?;
                 last_send = Some(Instant::now());
             }
-            let lines = self.capture()?;
+            // One dump per poll, not `capture()`: its own `wait` would overrun `deadline`.
+            let lines = self
+                .action(&["dump-screen"])
+                .map(|d| Self::to_lines(&d))
+                .unwrap_or_default();
             if lines.first().is_some_and(|l| l.starts_with(PROMPT.trim_end()))
                 && !lines.iter().any(|l| l.contains("PROMPT_COMMAND"))
             {
