@@ -191,3 +191,13 @@ inherits = "release"
 inherits = "release"
 debug = true
 strip = false
+
+# Test builds in CI. Release's fat LTO relinked all ~46 test, example and bin targets
+# on every push (10+ min). Dependencies stay optimized and cached; skim itself is not.
+[profile.ci]
+inherits = "release"
+opt-level = 0
+lto = false
+codegen-units = 16
+[profile.ci.package."*"]
+opt-level = 2

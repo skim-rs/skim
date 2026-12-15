@@ -27,7 +27,7 @@ jobs:
       # Report every OS independently: a failure on one (e.g. Windows) must not
       # cancel the others, so we still get a clear signal from Linux and macOS.
       fail-fast: false
-      matrix: &matrix
+      matrix:
         build: [linux, linux-arm, macos, macos-intel, windows, windows-arm]
         include:
           - build: linux
@@ -88,8 +88,6 @@ jobs:
       - &cache
         name: Setup cargo cache
         uses: Swatinem/rust-cache@v2
-      - name: Run doctests
-        run: cargo test --doc
       - name: Run tests
         shell: pwsh
         env:
@@ -107,13 +105,16 @@ jobs:
             $env:SKIM_TEST_OTHER_PASSWORD = $password
           }
           # Do not use `--all-targets` to avoid running benches.
-          cargo nextest run --release --locked --profile ci --bins --lib --examples --tests
+          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --examples --tests
       - name: Run optional-feature tests (frizbee, image)
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
         # Only the suites with feature-gated snapshots: the default run above covers the rest.
-        run: cargo nextest run --release --locked --profile ci --features frizbee,image --lib --test matcher --test preview
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --features frizbee,image --lib --test matcher --test preview
+      - name: Run doctests
+        # After the default-feature run: reuses its `ci` profile build instead of a separate dev build.
+        run: cargo test --doc --locked --profile ci
       - name: Show snapshot diffs on failure
         if: failure()
         run: |
@@ -159,7 +160,7 @@ jobs:
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
-        run: cargo nextest run --release --locked --profile ci --target ${{ matrix.target }} --bins --lib --examples --tests
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --examples --tests
 
   coverage:
     runs-on: ubuntu-latest
@@ -178,10 +179,10 @@ jobs:
       - name: "Run tests with coverage"
         # Do not use `--all-targets` to avoid running benches
         run: |
-          cargo +nightly llvm-cov nextest --locked --release --profile ci --branch --bins --lib --examples --tests --no-report
-          cargo +nightly llvm-cov report --release --cobertura --output-path coverage.xml
-          cargo +nightly llvm-cov report --release --html
-          echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --release | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
+          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --examples --tests --no-report
+          cargo +nightly llvm-cov report --profile ci --cobertura --output-path coverage.xml
+          cargo +nightly llvm-cov report --profile ci --html
+          echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --profile ci | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
@@ -289,8 +290,9 @@ jobs:
     steps:
       - *checkout
       - *toolchain
+      - *cache
       - name: MSRV Verify
-        run: cargo +1.91.0 build --release --locked --all-targets
+        run: cargo +1.91.0 build --profile ci --locked --all-targets
 
   # Single aggregate status check for branch protection / repository rulesets,
   # so they don't need to enumerate every matrix leg by name individually.
