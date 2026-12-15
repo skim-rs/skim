@@ -1915,36 +1915,10 @@ fn handle_event_resize_reflows_and_reruns_preview() {
     let mut app = app_with_items(&["a", "b"]);
     let _ = render(&mut app, 40, 10);
     let mut tui = test_tui();
-    // Resize updates the cached layout and triggers a preview re-run.
+    // The backend reports the new size before sending the resize event.
+    tui.backend_mut().resize(60, 20);
     app.handle_event(&mut tui, &Event::Resize(60, 20)).unwrap();
     assert_eq!(app.layout.list_area.width, 60);
-}
-
-#[test]
-fn handle_event_resize_fixed_resizes_terminal() {
-    let mut app = app_with_items(&["a", "b"]);
-    let _ = render(&mut app, 40, 10);
-    assert_eq!(app.layout.list_area.width, 40);
-    assert_eq!(app.layout.list_area.height, 8);
-
-    let mut tui = test_tui();
-    let curr_rect = tui.terminal.get_frame().area();
-    tui.terminal = ratatui::Terminal::with_options(
-        tui.backend().clone(),
-        ratatui::TerminalOptions {
-            viewport: ratatui::Viewport::Fixed(Rect {
-                height: 20,
-                ..curr_rect
-            }),
-        },
-    )
-    .unwrap();
-    tui.is_fullscreen = false;
-
-    assert_eq!(tui.terminal.get_frame().area().height, 20);
-
-    app.handle_event(&mut tui, &Event::Resize(40, 10)).unwrap();
-    assert_eq!(tui.terminal.get_frame().area().height, 10);
 }
 
 // ---------------------------------------------------------------------------

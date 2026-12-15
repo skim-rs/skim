@@ -468,13 +468,27 @@ fn case_aliases_override_in_argument_order() {
 }
 
 #[test]
+fn no_color_resets_colors_in_argument_order() {
+    assert_eq!(parse("--color=light --no-color").color.as_deref(), Some("bw"));
+    assert_eq!(parse("--no-color --color=light").color.as_deref(), Some("bw,light"));
+    let opts = SkimOptions::merge_args_and_parse(
+        "sk".to_string(),
+        Some(b"--color=dark"),
+        Some("--no-color"),
+        ["--color=fg:4".to_string()],
+        None,
+    )
+    .unwrap();
+    assert_eq!(opts.build().color.as_deref(), Some("bw,fg:4"));
+}
+
+#[test]
 fn fzf_compatibility_flags() {
     assert!(parse("--phony").disabled);
     assert!(!parse("--normalize --literal").normalize);
     assert!(parse("--literal --normalize").normalize);
     assert!(parse("--multiline --no-multi-line").multiline.is_none());
     assert!(parse("--no-multi-line --multiline").multiline.is_some());
-    assert_eq!(parse("--color=light --no-color").color.as_deref(), Some("bw"));
     assert_eq!(parse("--threads=3").threads, Some(3));
     assert!(merge_args_err("--threads=0"));
     assert_eq!(parse("--scroll-off=2").scroll_off, 2);

@@ -176,14 +176,15 @@ where
         if self.exited {
             return Ok(());
         }
-        if self.zoomed {
-            // Clean up the `--height` area, not the alternate screen.
-            self.toggle_zoom()?;
-        }
-        cleanup_terminal(self.no_clear)?;
-        // Remove our console ctrl handler now that raw mode is off.
+        let unzoom = if self.zoomed { self.toggle_zoom() } else { Ok(()) };
+        let cleanup = cleanup_terminal(self.no_clear && !self.zoomed);
         #[cfg(windows)]
         super::windows::uninstall_ctrl_c_handler();
+        if cleanup.is_ok() && unzoom.is_err() {
+            self.exited = true;
+        }
+        unzoom?;
+        cleanup?;
         if self.no_clear || !self.is_fullscreen {
             let area = self.get_frame().area();
             if self.no_clear {
@@ -320,7 +321,7 @@ where
         if self.enable_mouse {
             crossterm::execute!(stderr(), EnableMouseCapture)?;
         }
-        if self.is_fullscreen {
+        if self.is_fullscreen || self.zoomed {
             crossterm::execute!(stderr(), EnterAlternateScreen, cursor::Hide)?;
         }
         if let Err(e) = crossterm::execute!(
@@ -329,7 +330,7 @@ where
         ) {
             warn!("Failed to enable keyboard enhancement flags: {e}");
         }
-        if !self.is_fullscreen {
+        if !self.is_fullscreen && !self.zoomed {
             // Clear existing shell text without Terminal::clear's cursor-position query.
             let area = self.get_frame().area();
             self.resize(area)?;
@@ -345,7 +346,7 @@ where
         if let Err(e) = crossterm::execute!(stderr(), PopKeyboardEnhancementFlags) {
             warn!("Failed to remove keyboard enhancement flags: {e}");
         }
-        if self.is_fullscreen {
+        if self.is_fullscreen || self.zoomed {
             crossterm::execute!(stderr(), LeaveAlternateScreen, cursor::Show)?;
         }
         Ok(())
@@ -432,7 +433,6 @@ where
         let term_height = self.backend().size()?.height;
         // Keep the current width: ratatui clears the whole screen when a viewport gets narrower.
         let next = if self.zoomed {
-            crossterm::execute!(stderr(), LeaveAlternateScreen)?;
             rect_with_min_height(
                 Rect {
                     width: current.width,
@@ -443,14 +443,48 @@ where
             )
             .0
         } else {
-            crossterm::execute!(stderr(), EnterAlternateScreen)?;
             Rect::new(0, 0, current.width, term_height)
         };
-        self.resize(next)?;
-        if self.zoomed {
+        Backend::flush(self.backend_mut())?;
+        self.switch_zoom_screen()?;
+        if let Err(err) = self.resize(next).and_then(|()| Backend::flush(self.backend_mut())) {
+            if self.switch_zoom_screen().is_ok() {
+                let _ = self.resize(current);
+            }
+            return Err(err.into());
+        }
+        if !self.zoomed {
             self.rect = Some(next);
         }
+        Ok(())
+    }
+
+    fn switch_zoom_screen(&mut self) -> Result<()> {
+        if self.zoomed {
+            crossterm::execute!(stderr(), LeaveAlternateScreen)?;
+        } else {
+            crossterm::execute!(stderr(), EnterAlternateScreen)?;
+        }
         self.zoomed = !self.zoomed;
+        Ok(())
+    }
+
+    pub(crate) fn resize_inline(&mut self, cols: u16, rows: u16) -> Result<()> {
+        if let Some(mut rect) = self.rect {
+            // A resize event reports the whole window, not the saved --height area.
+            rect.width = cols.saturating_sub(1);
+            let next = if self.zoomed {
+                Rect::new(0, 0, rect.width, rows)
+            } else {
+                rect_with_min_height(rect, 0, rows).0
+            };
+            if next != self.get_frame().area() {
+                self.resize(next)?;
+                if !self.zoomed {
+                    self.rect = Some(self.get_frame().area());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -705,11 +739,14 @@ mod tests {
         assert!(!tui.zoomed);
         assert_eq!(tui.get_frame().area(), rect);
 
-        // Exiting while zoomed cleans up the `--height` area.
-        tui.toggle_zoom().expect("failed to zoom");
-        tui.exit().expect("failed to exit");
-        assert!(!tui.zoomed);
-        assert_eq!(tui.get_frame().area(), rect);
+        // Window resize notifications must not replace the saved inline height.
+        tui.toggle_zoom().expect("failed to zoom again");
+        tui.backend_mut().resize(90, 30);
+        tui.resize_inline(90, 30).expect("failed to resize");
+        assert_eq!(tui.get_frame().area(), Rect::new(0, 0, 89, 30));
+        tui.toggle_zoom().expect("failed to unzoom after resize");
+        tui.resize_inline(90, 30).expect("failed to resize inline");
+        assert_eq!(tui.get_frame().area(), Rect::new(0, 10, 89, 8));
     }
 
     #[test]

@@ -1598,7 +1598,7 @@ impl SkimOptions {
         cli_args: impl IntoIterator<Item = String>,
         default_command: Option<String>,
     ) -> Result<Self, clap::Error> {
-        use clap::Parser;
+        use clap::{CommandFactory, FromArgMatches};
 
         let mut args = vec![prog];
 
@@ -1640,12 +1640,23 @@ impl SkimOptions {
         args.extend(default_options.and_then(shlex::split).unwrap_or_default());
         args.extend(cli_args);
 
-        Self::try_parse_from(args).map(|mut opts| {
-            if opts.cmd.is_none() {
-                opts.cmd = Some(default_command.unwrap_or_else(|| crate::SKIM_DEFAULT_COMMAND.to_string()));
-            }
-            opts
-        })
+        let matches = Self::command().try_get_matches_from(args)?;
+        let mut opts = Self::from_arg_matches(&matches)?;
+        if opts.no_color {
+            let reset = matches.index_of("no_color").expect("--no-color has an index");
+            let before_reset = matches
+                .indices_of("color_args")
+                .into_iter()
+                .flatten()
+                .take_while(|&index| index < reset)
+                .count();
+            opts.color_args.splice(..before_reset, [String::from("bw")]);
+            opts.no_color = false;
+        }
+        if opts.cmd.is_none() {
+            opts.cmd = Some(default_command.unwrap_or_else(|| crate::SKIM_DEFAULT_COMMAND.to_string()));
+        }
+        Ok(opts)
     }
 }
 

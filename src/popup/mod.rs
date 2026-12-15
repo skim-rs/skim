@@ -85,22 +85,34 @@ const ZELLIJ_POPUP: &str = "zellij";
 /// Zooms the Zellij popup skim runs in to the whole tab, and back (`toggle-zoom`).
 ///
 /// tmux popups cannot be zoomed, so this does nothing outside of a Zellij popup.
-pub(crate) fn toggle_zoom() {
+pub(crate) fn toggle_zoom(zoomed: &mut bool) {
+    use std::process::{Command, Stdio};
+
     if std::env::var("_SKIM_POPUP").as_deref() != Ok(ZELLIJ_POPUP) {
         return;
     }
-    let Ok(pane) = std::env::var("ZELLIJ_PANE_ID") else {
+    let (Ok(pane), Ok(geometry)) = (std::env::var("ZELLIJ_PANE_ID"), std::env::var("_SKIM_POPUP_GEOMETRY")) else {
         return;
     };
-    // Off the event loop, like other slow commands; errors are ignored since zooming is cosmetic.
-    thread::spawn(move || {
-        let _ = std::process::Command::new("zellij")
-            .args(["action", "toggle-fullscreen", "--pane-id", &pane])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    });
+    let [x, y, width, height] = if *zoomed {
+        let [x, y, width, height] = geometry.split(',').collect::<Vec<_>>()[..] else {
+            return;
+        };
+        [x, y, width, height]
+    } else {
+        ["0", "0", "100%", "100%"]
+    };
+    if Command::new("zellij")
+        .args(["action", "change-floating-pane-coordinates", "--pane-id", &pane])
+        .args(["-x", x, "-y", y, "--width", width, "--height", height])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        *zoomed = !*zoomed;
+    }
 }
 
 /// Returns true if a compatible multiplexer is running and we are not already in a popup

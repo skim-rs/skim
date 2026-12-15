@@ -717,15 +717,20 @@ impl SkimWidget for ItemList {
         let scroll_off = this.scroll_off.min(available_rows.saturating_sub(1) / 2);
         let top = this.current.saturating_sub(scroll_off).max(this.reserved);
         if top < this.offset {
-            // Cursor moved above the top item: snap to it with no sub-line offset.
             this.offset = top;
             this.sub_offset = 0;
+            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
         } else {
-            // Fit the item `scroll_off` below the cursor, then restore the cursor.
+            // Keep the cursor visible even if the lookahead item fills the viewport.
             let current = this.current;
             this.current = (current + scroll_off).min(this.len().saturating_sub(1));
-            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
+            let (offset, sub_offset) = this.advance_to_fit(available_rows);
             this.current = current;
+            (this.offset, this.sub_offset) = if offset > current || (offset == current && sub_offset > 0) {
+                this.advance_to_fit(available_rows)
+            } else {
+                (offset, sub_offset)
+            };
         }
         let initial_current = this.selected();
 

@@ -1061,13 +1061,21 @@ impl SkimWidget for Preview {
         }
 
         if self.loading
-            && spinner_area.width > 0
             && spinner_area.height > 0
             && let Some(frame) = spinner_char(self.spinner_start, &self.spinner)
         {
-            let x = spinner_area.x + spinner_area.width.saturating_sub(1);
-            let y = spinner_area.y + spinner_area.height.saturating_sub(1);
-            buf.set_string(x, y, frame.to_string(), self.theme.spinner);
+            let mut utf8 = [0; 4];
+            let frame: &str = frame.encode_utf8(&mut utf8);
+            if let Ok(width) = u16::try_from(ratatui::text::Span::raw(frame).width())
+                && (1..=spinner_area.width).contains(&width)
+            {
+                buf.set_string(
+                    spinner_area.right() - width,
+                    spinner_area.bottom() - 1,
+                    frame,
+                    self.theme.spinner,
+                );
+            }
         }
 
         SkimRender::default()

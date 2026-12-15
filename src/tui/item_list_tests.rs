@@ -535,6 +535,23 @@ fn detach_keeps_old_items_after_pool_clear() {
 }
 
 #[test]
+fn scroll_off_keeps_the_cursor_visible_with_tall_neighbors() {
+    let mut il = ItemList::from_texts(&["a", "b1|b2|b3|b4|b5", "c"]);
+    il.multiline = Some("|".into());
+    il.scroll_off = 1;
+    for _ in 0..2 {
+        render_list(&mut il, 20, 5);
+        assert_eq!((il.offset, il.sub_offset), (0, 0));
+    }
+
+    // Snapping back towards the top must leave space for item c.
+    il.current = 2;
+    il.offset = 2;
+    render_list(&mut il, 20, 5);
+    assert_eq!((il.offset, il.sub_offset), (1, 1));
+}
+
+#[test]
 fn scroll_off_keeps_items_around_the_cursor() {
     let mut il = list(20);
     il.scroll_off = 2;
