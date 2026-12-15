@@ -158,9 +158,12 @@ fn toggle_zoom_switches_between_height_area_and_full_screen() -> std::io::Result
             && !lines.iter().any(|line| is_item(line, 12))
     })?;
 
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| lines.iter().any(|line| is_item(line, 12)))?;
     zellij.send_keys(&[Escape])?;
     zellij.until(|lines| {
-        lines.iter().any(|line| line.trim() == "zoom-marker") && !lines.iter().any(|line| is_item(line, 3))
+        lines.iter().any(|line| line.trim() == "zoom-marker")
+            && !lines.iter().any(|line| is_item(line, 3) || is_item(line, 12))
     })
 }
 
@@ -169,15 +172,13 @@ fn toggle_zoom_switches_between_height_area_and_full_screen() -> std::io::Result
 fn zoom_restarts_preview_with_new_dimensions() -> std::io::Result<()> {
     let zellij = common::zellij::ZellijController::new_named("zoompreview")?;
     let command = format!(
-        "echo a | {}{} --height=6 --min-height=6 --preview 'echo size-$SKIM_PREVIEW_LINES' --preview-window=right:50%",
+        "echo a | {}{} --height=6 --min-height=6 --bind=ctrl-g:toggle-zoom --preview 'echo size-$SKIM_PREVIEW_LINES' --preview-window=right:50%",
         common::SKIM_SHELL_ENV_CLEAR,
         common::sk_sh()
     );
     zellij.send_keys(&[Str(&command), Enter])?;
     zellij.until(|lines| lines.iter().any(|line| line.contains("size-6")))?;
-    // Exercise the immediate preview restart, not the debounce path.
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.send_keys(&[Ctrl(&Key('g'))])?;
     zellij.until(|lines| {
         lines.iter().any(|line| {
             line.trim_end()
@@ -186,6 +187,8 @@ fn zoom_restarts_preview_with_new_dimensions() -> std::io::Result<()> {
                 .is_some_and(|rows| rows > 6)
         })
     })?;
+    zellij.send_keys(&[Ctrl(&Key('g'))])?;
+    zellij.until(|lines| lines.iter().any(|line| line.contains("size-6")))?;
     zellij.send_keys(&[Escape])
 }
 

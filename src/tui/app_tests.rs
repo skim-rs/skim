@@ -1570,6 +1570,28 @@ fn render_default_app_populates_buffer() {
     assert!(app.cursor_pos.0 <= 80);
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn render_no_color_resets_colors_before_later_overrides() {
+    use ratatui::style::Color;
+
+    for (flags, expected) in [
+        (["--color=prompt:42", "--no-color"], Color::Reset),
+        (["--no-color", "--color=prompt:42"], Color::Indexed(42)),
+    ] {
+        let args = flags.map(String::from);
+        let options = SkimOptions::merge_args_and_parse("sk".into(), None, None, args, None)
+            .unwrap()
+            .build();
+        let theme = Arc::new(crate::theme::ColorTheme::init_from_options(&options));
+        let mut app = App::from_options(options, theme, String::new());
+        let buf = render(&mut app, 20, 5);
+        let prompt = &buf[(0, 4)];
+        assert_eq!(prompt.symbol(), ">");
+        assert_eq!(prompt.fg, expected, "{flags:?}");
+    }
+}
+
 #[test]
 fn render_with_margins_larger_than_the_screen() {
     let options = crate::options::SkimOptionsBuilder::default()
@@ -2303,9 +2325,22 @@ fn from_options_single_reader_and_matcher_flags() {
     let theme = Arc::new(crate::theme::ColorTheme::default());
     let mut options = SkimOptions::default();
     options.flags = vec![FeatureFlag::SingleReader, FeatureFlag::SingleMatcher];
-    // Building with the single-thread flags must not panic and yields a usable App.
+    options.threads = Some(3);
     let app = App::from_options(options, theme, String::new());
-    assert!(!app.should_quit);
+    assert_eq!(app.reader_pool.num_threads(), 1);
+    assert_eq!(app.matcher_pool.num_threads(), 1);
+}
+
+#[test]
+fn from_options_threads_sets_matcher_pool_size() {
+    let mut options = SkimOptions::default();
+    options.threads = Some(3);
+    let app = App::from_options(options, Arc::default(), String::new());
+    assert_eq!(app.matcher_pool.num_threads(), 3);
+    assert_eq!(
+        app.reader_pool.num_threads(),
+        thread_pool::partition_threads(*NUM_THREADS).0
+    );
 }
 
 #[test]

@@ -44,6 +44,27 @@ insta_test!(multiline_mixed_navigation, ["single", "first\\nsecond", "only"], &[
 // Section 2: Custom separator
 // ============================================================================
 
+#[test]
+fn no_multi_line_overrides_custom_separator_in_argument_order() -> eyre::Result<()> {
+    for (flags, split) in [
+        (["--multiline=|", "--no-multi-line"], false),
+        (["--no-multi-line", "--multiline=|"], true),
+    ] {
+        let options = common::insta::parse_options(&flags);
+        let mut h = common::insta::enter_items(["first|second"], options)?;
+        h.prepare_snap()?;
+        let view = h.buffer_view();
+        assert_eq!(view.contains("first|second"), !split, "{flags:?}");
+        assert_eq!(
+            view.lines()
+                .any(|line| line.contains("second") && !line.contains("first")),
+            split,
+            "{flags:?}"
+        );
+    }
+    Ok(())
+}
+
 // Comma used as the multiline separator (pipe is already covered in options.rs).
 insta_test!(multiline_custom_sep_comma, ["x", "p,q,r", "y"], &["--multiline", ","], {
     @snap;

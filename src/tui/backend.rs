@@ -773,6 +773,17 @@ mod tests {
     }
 
     #[test]
+    fn min_height_change_while_zoomed_applies_to_restored_viewport() {
+        let mut tui = inline_tui(Rect::new(0, 10, 79, 6));
+        tui.toggle_zoom().unwrap();
+        tui.min_height(9).unwrap();
+        assert_eq!(tui.get_frame().area(), Rect::new(0, 0, 79, 24));
+
+        tui.toggle_zoom().unwrap();
+        assert_eq!(tui.get_frame().area(), Rect::new(0, 10, 79, 9));
+    }
+
+    #[test]
     fn toggle_zoom_does_nothing_in_fullscreen() {
         let mut tui = fullscreen_tui();
         tui.toggle_zoom().expect("toggle failed");
