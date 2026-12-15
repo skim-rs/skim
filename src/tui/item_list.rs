@@ -719,19 +719,17 @@ impl SkimWidget for ItemList {
         if top < this.offset {
             this.offset = top;
             this.sub_offset = 0;
-            (this.offset, this.sub_offset) = this.advance_to_fit(available_rows);
-        } else {
-            // Keep the cursor visible even if the lookahead item fills the viewport.
-            let current = this.current;
-            this.current = (current + scroll_off).min(this.len().saturating_sub(1));
-            let (offset, sub_offset) = this.advance_to_fit(available_rows);
-            this.current = current;
-            (this.offset, this.sub_offset) = if offset > current || (offset == current && sub_offset > 0) {
-                this.advance_to_fit(available_rows)
-            } else {
-                (offset, sub_offset)
-            };
         }
+        // Keep the cursor visible even if the lookahead item fills the viewport.
+        let current = this.current;
+        this.current = (current + scroll_off).min(this.len().saturating_sub(1));
+        let (offset, sub_offset) = this.advance_to_fit(available_rows);
+        this.current = current;
+        (this.offset, this.sub_offset) = if offset > current || (offset == current && sub_offset > 0) {
+            this.advance_to_fit(available_rows)
+        } else {
+            (offset, sub_offset)
+        };
         let initial_current = this.selected();
 
         let processed = this.take_processed();

@@ -43,7 +43,7 @@ where
     pub cancellation_token: CancellationToken,
     /// Whether running in fullscreen mode
     pub is_fullscreen: bool,
-    /// The terminal's rect (drawing) area, set if the layout is inline
+    /// Inline area with the desired height, before clamping to the terminal size.
     rect: Option<Rect>,
     /// Whether the inline viewport is zoomed to the full alternate screen (`toggle-zoom`)
     pub(crate) zoomed: bool,
@@ -95,23 +95,19 @@ where
         };
 
         let rect: Option<Rect>;
-        let viewport = if let Some(mut height) = lines {
+        let viewport = if let Some(desired_height) = lines {
             // Until https://github.com/crossterm-rs/crossterm/issues/919 is fixed, we need to do it ourselves
             let cursor_pos = cursor_pos_from_tty()?;
             let mut y = cursor_pos.1 - 1;
-            height = height.min(term_height);
+            let height = desired_height.min(term_height);
             if term_height - cursor_pos.1 < height {
                 let to_scroll = height - (term_height - cursor_pos.1) - 1;
                 crossterm::execute!(stderr(), crossterm::terminal::ScrollUp(to_scroll))?;
                 y = y.saturating_sub(to_scroll);
             }
-            rect = Some(Rect::new(
-                0,
-                y,
-                backend.size().expect("Failed to get terminal width").width - 1,
-                height,
-            ));
-            Viewport::Fixed(rect.unwrap())
+            let width = backend.size().expect("Failed to get terminal width").width - 1;
+            rect = Some(Rect::new(0, y, width, desired_height));
+            Viewport::Fixed(Rect::new(0, y, width, height))
         } else {
             rect = None;
             Viewport::Fullscreen
@@ -454,7 +450,10 @@ where
             return Err(err.into());
         }
         if !self.zoomed {
-            self.rect = Some(next);
+            self.rect = Some(Rect {
+                height: rect.height,
+                ..next
+            });
         }
         Ok(())
     }
@@ -481,7 +480,10 @@ where
             if next != self.get_frame().area() {
                 self.resize(next)?;
                 if !self.zoomed {
-                    self.rect = Some(self.get_frame().area());
+                    self.rect = Some(Rect {
+                        height: rect.height,
+                        ..self.get_frame().area()
+                    });
                 }
             }
         }
@@ -502,21 +504,23 @@ where
             return Ok(());
         }
 
-        let Some(current_rect) = self.rect else {
+        let Some(mut desired) = self.rect else {
             return Ok(());
         };
-        let terminal_height = self.backend().size()?.height;
-        let (rect, to_scroll) = rect_with_min_height(current_rect, min_height, terminal_height);
-        if rect == current_rect {
-            return Ok(());
+        desired.height = desired.height.max(min_height);
+        if !self.zoomed {
+            let terminal_height = self.backend().size()?.height;
+            let (rect, to_scroll) = rect_with_min_height(desired, 0, terminal_height);
+            if rect != self.get_frame().area() {
+                if to_scroll > 0 {
+                    crossterm::execute!(stderr(), crossterm::terminal::ScrollUp(to_scroll))?;
+                }
+                debug!("min_height: resizing TUI to {rect:?}");
+                self.resize(rect)?;
+            }
+            desired.y = rect.y;
         }
-
-        if to_scroll > 0 {
-            crossterm::execute!(stderr(), crossterm::terminal::ScrollUp(to_scroll))?;
-        }
-        debug!("min_height: resizing TUI to {rect:?}");
-        self.resize(rect)?;
-        self.rect = Some(rect);
+        self.rect = Some(desired);
         Ok(())
     }
 }
@@ -747,6 +751,25 @@ mod tests {
         tui.toggle_zoom().expect("failed to unzoom after resize");
         tui.resize_inline(90, 30).expect("failed to resize inline");
         assert_eq!(tui.get_frame().area(), Rect::new(0, 10, 89, 8));
+    }
+
+    #[test]
+    fn inline_height_recovers_after_terminal_shrink() {
+        for zoomed in [false, true] {
+            let mut tui = inline_tui(Rect::new(0, 10, 79, 8));
+            if zoomed {
+                tui.toggle_zoom().unwrap();
+            }
+            tui.backend_mut().resize(80, 4);
+            tui.resize_inline(80, 4).unwrap();
+            if zoomed {
+                tui.toggle_zoom().unwrap();
+            }
+            assert_eq!(tui.get_frame().area().height, 4);
+            tui.backend_mut().resize(80, 24);
+            tui.resize_inline(80, 24).unwrap();
+            assert_eq!(tui.get_frame().area().height, 8);
+        }
     }
 
     #[test]

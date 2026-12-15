@@ -552,6 +552,19 @@ fn scroll_off_keeps_the_cursor_visible_with_tall_neighbors() {
 }
 
 #[test]
+fn scroll_off_keeps_the_multiline_viewport_stable() {
+    let mut il = ItemList::from_texts(&["a", "b", "c1|c2"]);
+    il.multiline = Some("|".into());
+    il.scroll_off = 1;
+    render_list(&mut il, 20, 3);
+    il.current = 1;
+    for _ in 0..3 {
+        render_list(&mut il, 20, 3);
+        assert_eq!((il.offset, il.sub_offset), (1, 0));
+    }
+}
+
+#[test]
 fn scroll_off_keeps_items_around_the_cursor() {
     let mut il = list(20);
     il.scroll_off = 2;
