@@ -1,0 +1,90 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "rust-public-api-pr-1227",
+      "title": "#1227 feat!: rainbow matches (#1227)",
+      "projectionId": "rust-public-api",
+      "before": "5ddfb895d3adbfc1eb75762b39688b24f6ba40d5",
+      "after": "2ec9a8fd1a57639dce64bfd0c6661e0d12602e2f"
+    },
+    {
+      "id": "rust-public-api-pr-1238",
+      "title": "#1238 perf: a lot of improvements (#1238)",
+      "projectionId": "rust-public-api",
+      "before": "0f35be725d5e4f4e2a9831600fe65cc2f8c8614b",
+      "after": "bbbe96f3c4282f56a0132469919d13fbea307d2e"
+    },
+    {
+      "id": "rust-public-api-pr-1226",
+      "title": "#1226 perf!: highlight only visible items and swap whole item list atomically (#1226)",
+      "projectionId": "rust-public-api",
+      "before": "2160abbd0510aa50b83a56e1f772c4517e07ad92",
+      "after": "5ddfb895d3adbfc1eb75762b39688b24f6ba40d5"
+    },
+    {
+      "id": "cargo-dependencies-pr-1232",
+      "title": "#1232 chore!: make frizbee and image optional (#1232)",
+      "projectionId": "cargo-dependencies",
+      "before": "10b5b2cb4642a0f58e258730b5b75079cf9566b2",
+      "after": "2d12ecb95f09132790b29a2a4caac7607336071e"
+    },
+    {
+      "id": "cargo-dependencies-pr-1225",
+      "title": "#1225 chore(deps): bump the cargo-prod group with 10 updates (#1225)",
+      "projectionId": "cargo-dependencies",
+      "before": "2ec9a8fd1a57639dce64bfd0c6661e0d12602e2f",
+      "after": "0ba35999ee52b1d32c29cf4628811dea725bd2e9"
+    },
+    {
+      "id": "cargo-dependencies-pr-1226",
+      "title": "#1226 perf!: highlight only visible items and swap whole item list atomically (#1226)",
+      "projectionId": "cargo-dependencies",
+      "before": "2160abbd0510aa50b83a56e1f772c4517e07ad92",
+      "after": "5ddfb895d3adbfc1eb75762b39688b24f6ba40d5"
+    },
+    {
+      "id": "github-actions-jobs-test-pr-1237",
+      "title": "#1237 docs: add nix packages to the README (#1237)",
+      "projectionId": "github-actions-jobs-test",
+      "before": "52cbc3f047afdeac6b2f7624cae87c23273b7424",
+      "after": "0f35be725d5e4f4e2a9831600fe65cc2f8c8614b"
+    },
+    {
+      "id": "github-actions-jobs-test-pr-1232",
+      "title": "#1232 chore!: make frizbee and image optional (#1232)",
+      "projectionId": "github-actions-jobs-test",
+      "before": "10b5b2cb4642a0f58e258730b5b75079cf9566b2",
+      "after": "2d12ecb95f09132790b29a2a4caac7607336071e"
+    },
+    {
+      "id": "github-actions-jobs-test-pr-1234",
+      "title": "#1234 chore(ci): make public API check run only on PRs and run it against the target branch (#1234)",
+      "projectionId": "github-actions-jobs-test",
+      "before": "2d12ecb95f09132790b29a2a4caac7607336071e",
+      "after": "5dc4739bad1c28e41bf27d2714436d794bc6d470"
+    },
+    {
+      "id": "cli-options-pr-1220",
+      "title": "#1220 fix!: restore no-op flags margin, no-clear and no-clear-start (#1220)",
+      "projectionId": "cli-options",
+      "before": "6faa57cbf57027343850d1a67bd68acea674d87d",
+      "after": "56f5006080d9a4bcaf6e5ab14693ace526839806"
+    },
+    {
+      "id": "cli-options-pr-1208",
+      "title": "#1208 feat: add separator flag (#1208)",
+      "projectionId": "cli-options",
+      "before": "2e638bf5a693860d1d226a96c1b220aaa9ea227f",
+      "after": "1ab47f6ba7f1bfc355273bbdd98d4b2056ef95a3"
+    },
+    {
+      "id": "cli-options-pr-1203",
+      "title": "#1203 feat: use `--popup-name` to name popup panes (#1203)",
+      "projectionId": "cli-options",
+      "before": "392b46cf359b51eaec159968599bfded731bb627",
+      "after": "8cc2a6b2895fe59a91a20b35cdd9910abb3ebaaf"
+    }
+  ]
+}

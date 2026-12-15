@@ -1,0 +1,23 @@
+{
+  "id": "cargo-dependencies",
+  "title": "Cargo dependencies",
+  "extractor": "cargo-dependencies",
+  "renderer": "dependencies",
+  "execution": {
+    "environment": [
+      "HOME",
+      "USERPROFILE",
+      "RUSTUP_HOME",
+      "CARGO_HOME"
+    ]
+  },
+  "presentation": {
+    "versionAttributes": [
+      "version"
+    ]
+  },
+  "relevance": [
+    "**/Cargo.toml",
+    "Cargo.lock"
+  ]
+}

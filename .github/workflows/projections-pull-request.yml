@@ -1,0 +1,23 @@
+name: Projections pull request
+
+# Comments on each PR with what it changes in the projections. Runs after the Projections workflow;
+# never checks out or runs PR code, so fork PRs get the comment too.
+on:
+  workflow_run:
+    workflows: [Projections]
+    types: [completed]
+
+concurrency:
+  # A PR's newer run supersedes its older one; each master commit's run is compared on its own.
+  group: projections-pull-request-${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_sha || format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
+  cancel-in-progress: ${{ github.event.workflow_run.event == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  pull-request:
+    uses: githubnext/projections/.github/workflows/pull-request.yml@v0
+    permissions:
+      actions: read # compare: the runs and their artifacts
+      contents: write # publish: the images, on projections-snapshots
+      pull-requests: write # comment
