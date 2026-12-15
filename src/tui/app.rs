@@ -236,6 +236,7 @@ impl Widget for &mut App {
                     .separator()
                     .unwrap_or(super::statusline::DEFAULT_SEPARATOR)
                     .to_string(),
+                spinner: self.options.spinner.clone(),
             })
         };
         res |= self.input.render(self.layout.input_area, buf);
@@ -343,6 +344,9 @@ impl App {
         let (mut reader_threads, mut matcher_threads) = thread_pool::partition_threads(*NUM_THREADS);
         if options.flags.contains(&crate::options::FeatureFlag::SingleReader) {
             reader_threads = 1;
+        }
+        if let Some(threads) = options.threads {
+            matcher_threads = usize::from(threads);
         }
         if options.flags.contains(&crate::options::FeatureFlag::SingleMatcher) {
             matcher_threads = 1;
@@ -802,7 +806,25 @@ impl App {
                 tui.force_full_redraw();
                 self.handle_event(tui, &Event::Render)?;
             }
+            Event::ToggleZoom => {
+                if tui.is_fullscreen {
+                    #[cfg(unix)]
+                    crate::popup::toggle_zoom();
+                } else {
+                    tui.toggle_zoom()?;
+                    let area = tui.get_frame().area();
+                    self.resize(area.width, area.height);
+                    if let Err(e) = self.run_preview(tui) {
+                        warn!("error while rerunning preview after zoom: {e}");
+                    }
+                    self.handle_event(tui, &Event::Redraw)?;
+                }
+            }
             Event::Quit | Event::Close => {
+                if tui.zoomed {
+                    // Leave the final screen in the `--height` area (matters with --no-clear).
+                    self.handle_event(tui, &Event::ToggleZoom)?;
+                }
                 tui.exit()?;
                 self.should_quit = true;
             }
@@ -1404,6 +1426,7 @@ impl App {
                 self.preview.wrap = !self.preview.wrap;
                 self.needs_render();
             }
+            ToggleZoom => return Ok(vec![Event::ToggleZoom]),
             ToggleSort => {
                 self.options.no_sort = !self.options.no_sort;
                 self.item_list.no_sort = self.options.no_sort;

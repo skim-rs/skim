@@ -42,22 +42,32 @@ pub struct StatusInfo {
     pub start: Option<Instant>,
     /// Inline prefix/separator (when the spinner is hidden)
     pub inline_separator: String,
+    /// Spinner frames (`--spinner`), empty when the spinner is disabled
+    pub spinner: String,
 }
 
 impl StatusInfo {
+    /// The spinner frame to draw now, if the spinner is enabled and active
+    fn spinner_frame(&self) -> Option<char> {
+        self.start
+            .filter(|_| self.show_spinner)
+            .and_then(|start| spinner_char(start, &self.spinner))
+    }
+
     /// Build the left-aligned title string (spinner, matched/total, mode, progress, selection)
     /// Used for Default info display mode (separate line)
     pub fn left_title(&self) -> String {
         let mut parts = String::new();
 
-        // Spinner
-        if self.show_spinner
-            && let Some(start) = self.start
-        {
-            parts.push(spinner_char(start));
+        // Spinner, or blank space of its width. A disabled spinner leaves no space.
+        if let Some(first) = self.spinner.chars().next() {
+            if let Some(frame) = self.spinner_frame() {
+                parts.push(frame);
+            } else {
+                let width = display_width(&self.spinner[..first.len_utf8()]);
+                parts.push_str(&" ".repeat(width.try_into().unwrap()));
+            }
             parts.push(' ');
-        } else {
-            parts.push_str("  ");
         }
 
         // Matched/total
@@ -85,12 +95,10 @@ impl StatusInfo {
     /// Get the inline separator character: spinner when active, '<' otherwise
     /// Used for Inline info display mode
     pub fn inline_separator_or_spinner(&self) -> String {
-        if self.show_spinner
-            && let Some(start) = self.start
-        {
+        if let Some(frame) = self.spinner_frame() {
             format!(
                 "{}{}",
-                spinner_char(start),
+                frame,
                 " ".repeat(display_width(&self.inline_separator).try_into().unwrap())
             )
         } else {
@@ -151,6 +159,8 @@ pub struct Input {
     pub reverse: bool,
     /// Repeating horizontal separator, independent of the inline info prefix.
     pub separator: Option<String>,
+    /// Text shown in place of an empty query (`--ghost`)
+    pub ghost: Option<String>,
 }
 
 impl Default for Input {
@@ -489,6 +499,7 @@ impl SkimWidget for Input {
             info: options.info.clone(),
             reverse: options.layout == TuiLayout::Reverse,
             separator: options.separator.clone(),
+            ghost: options.ghost.clone(),
             prompt: String::new(),
             alternate_prompt: String::new(),
             value: String::new(),
@@ -549,6 +560,11 @@ impl SkimWidget for Input {
         );
         style_line(&mut line, self.theme.prompt);
         line.push_span(Span::styled(&self.value, self.theme.query));
+        if self.value.is_empty()
+            && let Some(ghost) = &self.ghost
+        {
+            line.push_span(Span::styled(ghost, self.theme.query.add_modifier(Modifier::DIM)));
+        }
 
         let mut block = Block::default().title_position(if self.reverse {
             TitlePosition::Bottom

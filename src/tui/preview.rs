@@ -301,6 +301,10 @@ pub struct Preview {
     pub total_lines: usize,
     loading: bool,
     spinner_start: Instant,
+    /// Spinner frames (`--spinner`)
+    spinner: String,
+    /// Border label (`--preview-label`)
+    label: Option<String>,
 }
 
 impl Default for Preview {
@@ -999,6 +1003,8 @@ impl SkimWidget for Preview {
             total_lines: 0,
             loading: false,
             spinner_start: Instant::now(),
+            spinner: options.spinner.clone(),
+            label: options.preview_label.clone(),
         };
         #[cfg(target_os = "linux")]
         if options.preview_window.pty {
@@ -1038,6 +1044,10 @@ impl SkimWidget for Preview {
             }
         }
 
+        if let Some(label) = &self.label {
+            block = block.title(label.as_str());
+        }
+
         Clear.render(area, buf);
         let spinner_area = block.inner(area);
 
@@ -1050,10 +1060,14 @@ impl SkimWidget for Preview {
             }
         }
 
-        if self.loading && spinner_area.width > 0 && spinner_area.height > 0 {
+        if self.loading
+            && spinner_area.width > 0
+            && spinner_area.height > 0
+            && let Some(frame) = spinner_char(self.spinner_start, &self.spinner)
+        {
             let x = spinner_area.x + spinner_area.width.saturating_sub(1);
             let y = spinner_area.y + spinner_area.height.saturating_sub(1);
-            buf.set_string(x, y, spinner_char(self.spinner_start).to_string(), self.theme.spinner);
+            buf.set_string(x, y, frame.to_string(), self.theme.spinner);
         }
 
         SkimRender::default()

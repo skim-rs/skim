@@ -45,6 +45,8 @@ where
     pub is_fullscreen: bool,
     /// The terminal's rect (drawing) area, set if the layout is inline
     rect: Option<Rect>,
+    /// Whether the inline viewport is zoomed to the full alternate screen (`toggle-zoom`)
+    pub(crate) zoomed: bool,
     enable_mouse: bool,
     pub(crate) no_clear: bool,
     exited: bool,
@@ -125,6 +127,7 @@ where
             tick_rate: f64::from(TICK_RATE),
             cancellation_token: CancellationToken::default(),
             is_fullscreen: lines.is_none(),
+            zoomed: false,
             enable_mouse: true,
             no_clear: false,
             exited: false,
@@ -172,6 +175,10 @@ where
         self.stop();
         if self.exited {
             return Ok(());
+        }
+        if self.zoomed {
+            // Clean up the `--height` area, not the alternate screen.
+            self.toggle_zoom()?;
         }
         cleanup_terminal(self.no_clear)?;
         // Remove our console ctrl handler now that raw mode is off.
@@ -410,6 +417,43 @@ where
         restore_result
     }
 
+    /// Switches an inline viewport between its `--height` area and the full
+    /// screen. The full screen uses the alternate screen, so the content of the
+    /// original screen is not changed. Does nothing in fullscreen mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the terminal cannot switch screens or be resized.
+    pub fn toggle_zoom(&mut self) -> Result<()> {
+        let Some(rect) = self.rect else {
+            return Ok(());
+        };
+        let current = self.get_frame().area();
+        let term_height = self.backend().size()?.height;
+        // Keep the current width: ratatui clears the whole screen when a viewport gets narrower.
+        let next = if self.zoomed {
+            crossterm::execute!(stderr(), LeaveAlternateScreen)?;
+            rect_with_min_height(
+                Rect {
+                    width: current.width,
+                    ..rect
+                },
+                0,
+                term_height,
+            )
+            .0
+        } else {
+            crossterm::execute!(stderr(), EnterAlternateScreen)?;
+            Rect::new(0, 0, current.width, term_height)
+        };
+        self.resize(next)?;
+        if self.zoomed {
+            self.rect = Some(next);
+        }
+        self.zoomed = !self.zoomed;
+        Ok(())
+    }
+
     /// Set the minimum height of an inline viewport.
     ///
     /// Scrolls the terminal when there are not enough rows below the viewport's
@@ -646,6 +690,33 @@ mod tests {
 
         assert_eq!(tui.get_frame().area(), Rect::new(0, 14, 79, 10));
         assert_eq!(tui.rect, Some(Rect::new(0, 14, 79, 10)));
+    }
+
+    #[test]
+    fn toggle_zoom_switches_between_height_area_and_full_screen() {
+        let rect = Rect::new(0, 10, 79, 8);
+        let mut tui = inline_tui(rect);
+
+        tui.toggle_zoom().expect("failed to zoom");
+        assert!(tui.zoomed);
+        assert_eq!(tui.get_frame().area(), Rect::new(0, 0, 79, 24));
+
+        tui.toggle_zoom().expect("failed to unzoom");
+        assert!(!tui.zoomed);
+        assert_eq!(tui.get_frame().area(), rect);
+
+        // Exiting while zoomed cleans up the `--height` area.
+        tui.toggle_zoom().expect("failed to zoom");
+        tui.exit().expect("failed to exit");
+        assert!(!tui.zoomed);
+        assert_eq!(tui.get_frame().area(), rect);
+    }
+
+    #[test]
+    fn toggle_zoom_does_nothing_in_fullscreen() {
+        let mut tui = fullscreen_tui();
+        tui.toggle_zoom().expect("toggle failed");
+        assert!(!tui.zoomed);
     }
 
     #[test]

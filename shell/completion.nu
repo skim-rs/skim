@@ -46,9 +46,13 @@ module completions {
     --regex                   # Start in regex mode instead of fuzzy-match
     --algo: string@"nu-complete sk algorithm" # Fuzzy matching algorithm
     --case: string@"nu-complete sk case" # Case sensitivity
+    --ignore-case             # Case-insensitive match, alias for --case=ignore
+    --no-ignore-case          # Case-sensitive match, alias for --case=respect
+    --smart-case              # Smart-case match, alias for --case=smart
     --typos: string           # Enable typo-tolerant matching
     --no-typos                # Disable typo-tolerant matching
     --normalize               # Normalize unicode characters
+    --literal                 # Do not normalize unicode characters (default), overrides --normalize
     --split-match: string     # Enable split matching and set delimiter
     --last-match              # Prefer the last equally scoring match with the Arinae algorithm
     --scheme: string@"nu-complete sk scheme" # Matching preset: default, path (prefer the last path component), or history (prefer input order)
@@ -70,6 +74,7 @@ module completions {
     --show-cmd-error          # Show error message if command fails
     --cycle                   # Cycle the results by wrapping around when scrolling
     --disabled                # Disable matching entirely
+    --scroll-off: string      # Number of lines to keep above or below the cursor when scrolling
     --disable-pattern: string # Disable items based on this regex pattern
     --layout: string@"nu-complete sk layout" # Set layout
     --reverse                 # Shorthand for reverse layout
@@ -87,6 +92,10 @@ module completions {
     --info: string            # Set matching result count display position
     --no-info                 # Alias for --info=hidden
     --inline-info             # Alias for --info=inline
+    --spinner: string         # Characters of the spinner animation, one frame per character
+    --no-spinner              # Hide the spinner, alias for --spinner=''
+    --ghost: string           # Ghost text to display when the query is empty
+    --no-color                # Disable colors, alias for --color=bw
     --header: string          # Set header, displayed next to the info
     --header-lines: string    # Number of lines of the input treated as header
     --separator: string       # Draw a repeating horizontal separator on the status line
@@ -96,6 +105,7 @@ module completions {
     --no-border               # Disables all borders, including in tmux/zellij popups
     --wrap                    # Wrap items in the item list
     --multiline: string       # Split item text into multiple display lines at the given separator character defaults to \n if read0 is set, and \\n if not (matching literal \n in text)
+    --no-multi-line           # Disable multi-line display of items, overrides --multiline
     --scrollbar: string       # Set scrollbar style for the item list
     --no-scrollbar            # Disable the scrollbar in the item list
     --history: string         # History file
@@ -104,6 +114,7 @@ module completions {
     --cmd-history-size: string # Maximum number of query history entries to keep
     --preview: string         # Preview command
     --preview-window: string  # Preview window layout
+    --preview-label: string   # Label to print on the border of the preview window
     --query(-q): string       # Initial query
     --cmd-query: string       # Initial query in interactive mode
     --read0                   # Read input delimited by ASCII NUL(\0) characters
@@ -133,27 +144,23 @@ module completions {
     --log-level: string       # Set the log level
     --log-file: string        # Pipe log output to a file
     --flags: string@"nu-complete sk flags" # Feature flags
+    --threads: string         # Number of matcher threads to use (default: 2/3 of the available threads)
     --extended(-x)
-    --literal
     --hscroll-off: string
     --filepath-word
     --jump-labels: string
     --no-bold
-    --phony
     --tail: string
     --style: string
-    --no-color
     --padding: string
     --border-label-pos: string
     --wrap-sign: string
-    --no-multi-line
     --raw
     --track
     --gap: string
     --gap-line: string
     --freeze-left: string
     --freeze-right: string
-    --scroll-off: string
     --gutter: string
     --gutter-raw: string
     --marker-multi-line: string
@@ -162,11 +169,9 @@ module completions {
     --list-label-pos: string
     --no-input
     --info-command: string
-    --ghost: string
     --input-border: string
     --input-label: string
     --input-label-pos: string
-    --preview-label: string
     --preview-label-pos: string
     --header-first
     --header-border: string

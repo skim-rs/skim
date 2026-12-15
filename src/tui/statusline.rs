@@ -3,12 +3,18 @@ use std::time::Instant;
 /// Default inline info separator
 pub const DEFAULT_SEPARATOR: &str = "  < ";
 pub(crate) const SPINNER_DURATION: u32 = 200;
-pub(crate) const SPINNERS_UNICODE: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+/// Default `--spinner` frames
+pub const DEFAULT_SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
-pub(crate) fn spinner_char(start: Instant) -> char {
-    let spinner_elapsed_ms = start.elapsed().as_millis();
-    let index = ((spinner_elapsed_ms / u128::from(SPINNER_DURATION)) % (SPINNERS_UNICODE.len() as u128)) as usize;
-    SPINNERS_UNICODE[index]
+/// The current frame of the `frames` spinner, `None` when the spinner is disabled.
+// shortcut: one frame per char, so a multi-codepoint grapheme is split; use graphemes if users ask.
+pub(crate) fn spinner_char(start: Instant, frames: &str) -> Option<char> {
+    let count = frames.chars().count();
+    if count == 0 {
+        return None;
+    }
+    let index = (start.elapsed().as_millis() / u128::from(SPINNER_DURATION)) as usize % count;
+    frames.chars().nth(index)
 }
 
 /// Simplified display mode for the info/status line
@@ -96,7 +102,17 @@ mod tests {
     #[test]
     fn spinner_char_returns_first_frame_immediately() {
         // No elapsed time → index 0.
-        assert_eq!(spinner_char(Instant::now()), SPINNERS_UNICODE[0]);
+        assert_eq!(spinner_char(Instant::now(), DEFAULT_SPINNER), Some('⠋'));
+        assert_eq!(spinner_char(Instant::now(), "🌑🌒"), Some('🌑'));
+        assert_eq!(spinner_char(Instant::now(), ""), None);
+    }
+
+    #[test]
+    fn spinner_char_cycles_through_frames() {
+        let start = Instant::now()
+            .checked_sub(std::time::Duration::from_millis(u64::from(SPINNER_DURATION) * 7 / 2))
+            .unwrap();
+        assert_eq!(spinner_char(start, "ab"), Some('b'));
     }
 
     #[test]

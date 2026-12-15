@@ -79,6 +79,30 @@ impl SkimItem for SkimPopupOutput {
     }
 }
 
+/// Value of `$_SKIM_POPUP` inside a Zellij popup
+const ZELLIJ_POPUP: &str = "zellij";
+
+/// Zooms the Zellij popup skim runs in to the whole tab, and back (`toggle-zoom`).
+///
+/// tmux popups cannot be zoomed, so this does nothing outside of a Zellij popup.
+pub(crate) fn toggle_zoom() {
+    if std::env::var("_SKIM_POPUP").as_deref() != Ok(ZELLIJ_POPUP) {
+        return;
+    }
+    let Ok(pane) = std::env::var("ZELLIJ_PANE_ID") else {
+        return;
+    };
+    // Off the event loop, like other slow commands; errors are ignored since zooming is cosmetic.
+    thread::spawn(move || {
+        let _ = std::process::Command::new("zellij")
+            .args(["action", "toggle-fullscreen", "--pane-id", &pane])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
 /// Returns true if a compatible multiplexer is running and we are not already in a popup
 /// (`$_SKIM_POPUP`)
 #[must_use]
@@ -208,10 +232,10 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     debug!("build cmd {stripped_shell_cmd}");
 
     // Run downstream sk in tmux
-    let mut popup: Box<dyn SkimPopup> = if zellij::is_available() {
-        ZellijPopup::from_options(opts)
+    let (mut popup, multiplexer): (Box<dyn SkimPopup>, _) = if zellij::is_available() {
+        (ZellijPopup::from_options(opts), ZELLIJ_POPUP)
     } else if tmux::is_available() {
-        TmuxPopup::from_options(opts)
+        (TmuxPopup::from_options(opts), "tmux")
     } else {
         panic!("You shouldn't have been able to get here");
     };
@@ -223,7 +247,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
             popup.add_env(&name, &value);
         }
     }
-    popup.add_env("_SKIM_POPUP", "1");
+    popup.add_env("_SKIM_POPUP", multiplexer);
 
     let status = popup
         .run_and_wait(&stripped_shell_cmd)

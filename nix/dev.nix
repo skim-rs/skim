@@ -16,6 +16,7 @@ let
       cargo-llvm-cov
       cargo-fuzz
       tmux
+      zellij
     ];
   };
   utils = {

@@ -927,3 +927,17 @@ fn opt_multiple_flags_parse() {
         let _ = common::insta::parse_options(&refs);
     }
 }
+
+// --no-spinner gives the spinner's space to the info.
+insta_test!(opt_no_spinner, ["a", "b", "c"], &["--no-spinner"]);
+
+insta_test!(opt_ghost, ["a", "b", "c"], &["--ghost", "type to search", "--info", "hidden"], {
+    @snap;
+    @char 'a';
+    @snap;
+});
+
+insta_test!(opt_scroll_off, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"], &["--scroll-off", "3", "--info", "hidden", "--no-scrollbar"], {
+    @action Up(20);
+    @snap;
+});

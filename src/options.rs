@@ -18,7 +18,7 @@ use crate::prelude::SkimItemReader;
 use crate::reader::CommandCollector;
 use crate::tui::actions::Action;
 use crate::tui::options::{PreviewLayout, TuiLayout};
-use crate::tui::statusline::{Info, InfoDisplay};
+use crate::tui::statusline::{DEFAULT_SPINNER, Info, InfoDisplay};
 use crate::tui::{BorderType, PreviewCallback};
 use crate::util::read_file_lines;
 use crate::{CaseMatching, FuzzyAlgorithm, Selector, Typos};
@@ -287,9 +287,28 @@ pub struct SkimOptions {
     /// Determines whether or not to ignore case while matching
     #[cfg_attr(
         feature = "cli",
-        arg(long, default_value = "smart", value_enum, help_heading = "Search")
+        arg(long, default_value = "smart", value_enum, help_heading = "Search",
+            overrides_with_all = ["ignore_case", "no_ignore_case", "smart_case"])
     )]
     pub case: CaseMatching,
+
+    /// Case-insensitive match, alias for --case=ignore
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search",
+        overrides_with_all = ["case", "no_ignore_case", "smart_case"]))]
+    #[builder(setter(skip))]
+    ignore_case: bool,
+
+    /// Case-sensitive match, alias for --case=respect
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search",
+        overrides_with_all = ["case", "ignore_case", "smart_case"]))]
+    #[builder(setter(skip))]
+    no_ignore_case: bool,
+
+    /// Smart-case match, alias for --case=smart
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search",
+        overrides_with_all = ["case", "ignore_case", "no_ignore_case"]))]
+    #[builder(setter(skip))]
+    smart_case: bool,
 
     /// Enable typo-tolerant matching
     ///
@@ -317,8 +336,13 @@ pub struct SkimOptions {
     /// Normalize unicode characters
     ///
     /// When set, normalize accents and other unicode diacritics/others
-    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search"))]
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search", overrides_with = "literal"))]
     pub normalize: bool,
+
+    /// Do not normalize unicode characters (default), overrides --normalize
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Search", overrides_with = "normalize"))]
+    #[builder(setter(skip))]
+    literal: bool,
 
     /// Enable split matching and set delimiter
     ///
@@ -513,8 +537,12 @@ pub struct SkimOptions {
     pub cycle: bool,
 
     /// Disable matching entirely
-    #[cfg_attr(feature = "cli", arg(long, help_heading = "Interface"))]
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Interface", alias = "phony"))]
     pub disabled: bool,
+
+    /// Number of lines to keep above or below the cursor when scrolling
+    #[cfg_attr(feature = "cli", arg(long, default_value = "0", help_heading = "Interface"))]
+    pub scroll_off: usize,
 
     /// Disable items based on this regex pattern
     #[cfg_attr(feature = "cli", arg(long, help_heading = "Interface"))]
@@ -635,7 +663,7 @@ pub struct SkimOptions {
     /// The characters used to display truncated lines
     #[cfg_attr(
         feature = "cli",
-        arg(long, hide = true, allow_hyphen_values = true, default_value = "...")
+        arg(long, help_heading = "Display", allow_hyphen_values = true, default_value = "...")
     )]
     pub ellipsis: String,
 
@@ -662,6 +690,29 @@ pub struct SkimOptions {
     /// Alias for --info=inline
     #[cfg_attr(feature = "cli", arg(long, help_heading = "Display"))]
     pub inline_info: bool,
+
+    /// Characters of the spinner animation, one frame per character
+    ///
+    /// Double-width characters are allowed. An empty value hides the spinner and
+    /// gives its space to the info. A single space hides it but keeps the space.
+    #[cfg_attr(
+        feature = "cli",
+        arg(long, help_heading = "Display", default_value = DEFAULT_SPINNER, allow_hyphen_values = true,
+            overrides_with = "no_spinner", verbatim_doc_comment)
+    )]
+    pub spinner: String,
+
+    /// Hide the spinner, alias for --spinner=''
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Display", overrides_with = "spinner"))]
+    pub no_spinner: bool,
+
+    /// Ghost text to display when the query is empty
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Display"))]
+    pub ghost: Option<String>,
+
+    /// Disable colors, alias for --color=bw
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Display"))]
+    pub no_color: bool,
 
     /// Set header, displayed next to the info
     ///
@@ -723,10 +774,16 @@ pub struct SkimOptions {
         arg(
             long = "multiline",
             help_heading = "Display",
-            num_args = 0..=1
+            num_args = 0..=1,
+            overrides_with = "no_multi_line"
         )
     )]
     pub multiline: Option<Option<String>>,
+
+    /// Disable multi-line display of items, overrides --multiline
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Display", overrides_with = "multiline"))]
+    #[builder(setter(skip))]
+    no_multi_line: bool,
 
     /// Set scrollbar style for the item list
     ///
@@ -838,6 +895,10 @@ pub struct SkimOptions {
         )
     )]
     pub preview_window: PreviewLayout,
+
+    /// Label to print on the border of the preview window
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Preview"))]
+    pub preview_label: Option<String>,
 
     /// Enable image preview
     ///
@@ -1028,13 +1089,14 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, hide = true, help_heading = "Scripting"))]
     pub flags: Vec<FeatureFlag>,
 
+    /// Number of matcher threads to use (default: 2/3 of the available threads)
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Scripting", value_parser = clap::value_parser!(u16).range(1..)))]
+    pub threads: Option<u16>,
+
     // FZF compatibility args
     #[cfg_attr(feature = "cli", arg(short = 'x', long, hide = true))]
     #[builder(setter(skip))]
     extended: bool,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
-    literal: bool,
     #[cfg_attr(feature = "cli", arg(long, hide = true, default_value = "10"))]
     #[builder(setter(skip))]
     hscroll_off: usize,
@@ -1049,16 +1111,10 @@ pub struct SkimOptions {
     no_bold: bool,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
-    phony: bool,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
     tail: Option<usize>,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     style: Option<String>,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
-    no_color: bool,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     padding: Option<String>,
@@ -1068,9 +1124,6 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     wrap_sign: Option<String>,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
-    no_multi_line: bool,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     raw: bool,
@@ -1089,9 +1142,6 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, hide = true, default_value = "0"))]
     #[builder(setter(skip))]
     freeze_right: usize,
-    #[cfg_attr(feature = "cli", arg(long, hide = true, default_value = "0"))]
-    #[builder(setter(skip))]
-    scroll_off: usize,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     gutter: Option<String>,
@@ -1118,9 +1168,6 @@ pub struct SkimOptions {
     info_command: Option<String>,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
-    ghost: Option<String>,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
     input_border: Option<String>,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
@@ -1128,9 +1175,6 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     input_label_pos: Option<String>,
-    #[cfg_attr(feature = "cli", arg(long, hide = true))]
-    #[builder(setter(skip))]
-    preview_label: Option<String>,
     #[cfg_attr(feature = "cli", arg(long, hide = true))]
     #[builder(setter(skip))]
     preview_label_pos: Option<String>,
@@ -1230,6 +1274,9 @@ impl Default for SkimOptions {
             regex: Default::default(),
             algorithm: Default::default(),
             case: Default::default(),
+            ignore_case: false,
+            no_ignore_case: false,
+            smart_case: false,
             typos: Typos::Disabled,
             no_typos: false,
             normalize: false,
@@ -1265,6 +1312,9 @@ impl Default for SkimOptions {
             info: Default::default(),
             no_info: Default::default(),
             inline_info: Default::default(),
+            spinner: String::from(DEFAULT_SPINNER),
+            no_spinner: false,
+            threads: None,
             header: Default::default(),
             header_lines: Default::default(),
             history_file: Default::default(),
@@ -1304,7 +1354,6 @@ impl Default for SkimOptions {
             border: Default::default(),
             border_no_collapse: Default::default(),
             no_bold: Default::default(),
-            phony: Default::default(),
             scheme: Default::default(),
             tail: Default::default(),
             style: Default::default(),
@@ -1391,6 +1440,20 @@ impl SkimOptions {
                 Some(color) if !color.is_empty() => format!("{color},{cli_color}"),
                 _ => cli_color,
             });
+        }
+
+        if self.no_color {
+            self.color = Some(String::from("bw"));
+        }
+        if self.no_spinner {
+            self.spinner.clear();
+        }
+        if self.ignore_case {
+            self.case = CaseMatching::Ignore;
+        } else if self.no_ignore_case {
+            self.case = CaseMatching::Respect;
+        } else if self.smart_case {
+            self.case = CaseMatching::Smart;
         }
 
         if self.no_height {

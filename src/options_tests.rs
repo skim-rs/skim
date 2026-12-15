@@ -441,3 +441,48 @@ fn popup_name_parses_and_border_label_is_its_alias() {
     let opts = parse_args(&["--popup"]).expect("--popup should parse");
     assert_eq!(opts.popup_name, None);
 }
+
+/// Helper: parse `args` (shell-split) and finalize with `build()`.
+fn parse(args: &str) -> SkimOptions {
+    merge(None, Some(args), None).build()
+}
+
+#[test]
+fn spinner_flags_override_in_argument_order() {
+    assert_eq!(SkimOptions::default().spinner, DEFAULT_SPINNER);
+    assert_eq!(parse("").spinner, DEFAULT_SPINNER);
+    assert_eq!(parse("--spinner=-\\|/").spinner, "-|/");
+    assert_eq!(parse("--spinner -\\|/").spinner, "-|/");
+    assert_eq!(parse("--spinner=ab --no-spinner").spinner, "");
+    assert_eq!(parse("--no-spinner --spinner=ab").spinner, "ab");
+    assert_eq!(parse("--spinner=").spinner, "");
+}
+
+#[test]
+fn case_aliases_override_in_argument_order() {
+    assert_eq!(parse("--ignore-case").case, CaseMatching::Ignore);
+    assert_eq!(parse("--no-ignore-case").case, CaseMatching::Respect);
+    assert_eq!(parse("--case=ignore --smart-case").case, CaseMatching::Smart);
+    assert_eq!(parse("--ignore-case --case=respect").case, CaseMatching::Respect);
+    assert_eq!(parse("--ignore-case --no-ignore-case").case, CaseMatching::Respect);
+}
+
+#[test]
+fn fzf_compatibility_flags() {
+    assert!(parse("--phony").disabled);
+    assert!(!parse("--normalize --literal").normalize);
+    assert!(parse("--literal --normalize").normalize);
+    assert!(parse("--multiline --no-multi-line").multiline.is_none());
+    assert!(parse("--no-multi-line --multiline").multiline.is_some());
+    assert_eq!(parse("--color=light --no-color").color.as_deref(), Some("bw"));
+    assert_eq!(parse("--threads=3").threads, Some(3));
+    assert!(merge_args_err("--threads=0"));
+    assert_eq!(parse("--scroll-off=2").scroll_off, 2);
+    assert_eq!(parse("--ghost=hint").ghost.as_deref(), Some("hint"));
+    assert_eq!(parse("--preview-label=lbl").preview_label.as_deref(), Some("lbl"));
+    assert_eq!(parse("--ellipsis=..").ellipsis, "..");
+}
+
+fn merge_args_err(args: &str) -> bool {
+    SkimOptions::merge_args_and_parse("sk".to_string(), None, Some(args), std::iter::empty(), None).is_err()
+}

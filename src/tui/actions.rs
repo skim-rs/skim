@@ -422,6 +422,11 @@ define_action_catalog! {
     TogglePreviewWrap => "toggle-preview-wrap" => Some(TogglePreviewWrap),
     /// Toggle sorting
     ToggleSort => "toggle-sort" => Some(ToggleSort),
+    /// Switch between the `--height` area and the full screen.
+    ///
+    /// In a Zellij `--popup`, zoom the floating pane to the whole tab instead.
+    /// Does nothing in other cases.
+    ToggleZoom => "toggle-zoom" => Some(ToggleZoom),
     /// Jump to first item in list (alias for First)
     Top => "top" => Some(Top),
     /// Unbind one or more keys.

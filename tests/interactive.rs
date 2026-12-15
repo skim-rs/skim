@@ -133,6 +133,38 @@ sk_test!(min_height_grows_inline_viewport, @cmd "for i in {1..20}; do echo min-h
 });
 
 #[test]
+fn toggle_zoom_switches_between_height_area_and_full_screen() -> std::io::Result<()> {
+    let zellij = common::zellij::ZellijController::new_named("togglezoom")?;
+    let is_item = |line: &String, n: u32| line.trim() == n.to_string() || line.trim() == format!("> {n}");
+    zellij.send_keys(&[Str("echo zoom-''marker"), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| line.trim() == "zoom-marker"))?;
+    let command = format!(
+        "seq 1 100 | {}{} --height=6 --info=hidden",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh()
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|lines| lines.iter().any(|line| is_item(line, 3)) && !lines.iter().any(|line| is_item(line, 12)))?;
+
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| is_item(line, 12)) && !lines.iter().any(|line| line.trim() == "zoom-marker")
+    })?;
+
+    zellij.send_keys(&[Alt(&Key('z'))])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| line.trim() == "zoom-marker")
+            && lines.iter().any(|line| is_item(line, 3))
+            && !lines.iter().any(|line| is_item(line, 12))
+    })?;
+
+    zellij.send_keys(&[Escape])?;
+    zellij.until(|lines| {
+        lines.iter().any(|line| line.trim() == "zoom-marker") && !lines.iter().any(|line| is_item(line, 3))
+    })
+}
+
+#[test]
 fn library_builder_min_height_child() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("SKIM_MIN_HEIGHT_BUILDER_CHILD").is_none() {
         return Ok(());
