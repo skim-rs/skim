@@ -116,8 +116,8 @@ jobs:
             $env:SKIM_TEST_OTHER_USER = $account
             $env:SKIM_TEST_OTHER_PASSWORD = $password
           }
-          # Do not use `--all-targets` to avoid running benches.
-          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --examples --tests
+          # Not `--all-targets` (would run benches) nor `--examples` (no tests; clippy checks they build).
+          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests
       - name: Run optional-feature tests (frizbee, image)
         env:
           LC_ALL: en_US.UTF-8
@@ -172,7 +172,7 @@ jobs:
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
-        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --examples --tests
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --tests
 
   coverage:
     runs-on: ubuntu-latest
@@ -191,7 +191,7 @@ jobs:
       - name: "Run tests with coverage"
         # Do not use `--all-targets` to avoid running benches
         run: |
-          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --examples --tests --no-report
+          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --tests --no-report
           cargo +nightly llvm-cov report --profile ci --cobertura --output-path coverage.xml
           cargo +nightly llvm-cov report --profile ci --html
           echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --profile ci | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
