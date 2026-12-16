@@ -40,14 +40,24 @@
 - **`ItemList::append`** takes `(&pool, &mut Vec<MatchEntry>)`.
 - **`Event::RunExecute(cmd)`** → `Event::RunExecute(cmd, env, unset_env)`.
 - **`SkimWidget`** is private. `Header` and `ItemList` no longer have `from_options`, `render` or `_default`.
+- **`Action` and `Event`** have a new `ToggleZoom` variant. Add it to an exhaustive `match`.
+- **`DisplayContext::default()`** has a width of 80 and one default matched style (before: a width of 0 and
+  no matched style).
+- **Allocator:** when skim runs, it sets the mimalloc purge delay of the process to 10 ms. Set
+  `MIMALLOC_PURGE_DELAY` to keep your own value.
 
 ### CLI
 
 - **Default build:** `--algo frizbee` and `--image` are removed from the default build. Build with
   `--features frizbee` and/or `--features image` to keep them.
 - **`sk-tmux`** is removed. Use `sk --tmux`.
-- **`--margin`, `--no-clear` and `--no-clear-start`** now do something (5.9 accepted them and ignored them).
+- **`--margin`, `--no-clear`, `--no-clear-start`, `--no-color`, `--phony`, `--literal`, `--scroll-off`, `--ghost`,
+  `--preview-label` and `--no-multi-line`** now do something (5.9 accepted them and ignored them).
   An invalid `--margin` value is now an error.
+- **`alt-z`** is bound to the new `toggle-zoom` action by default. Your own `--bind` for `alt-z` still has priority.
+- **`_SKIM_POPUP`** in the popup process is `tmux` or `zellij`, not `1`.
+- **`--normalize`:** a character that normalizes to nothing (such as a standalone combining mark) inside a match
+  is no longer highlighted.
 - **`--listen`** accepts only clients that run as the same user.
 - **Child commands** (`--preview`, `execute`, `reload`) now get `SKIM_*` and `FZF_*` state variables. Values
   inherited from an outer skim or fzf are removed. See ENVIRONMENT VARIABLES in `man sk`.
