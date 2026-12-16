@@ -9,6 +9,8 @@ on:
       - flake.nix
       - flake.lock
       - nix/package.nix
+      # The package builds from it: a new git dependency needs a hash in nix/package.nix.
+      - Cargo.lock
       - .github/workflows/nix.yml
   push:
     branches:
