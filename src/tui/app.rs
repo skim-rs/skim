@@ -167,6 +167,7 @@ pub struct App {
     /// `result` (and `zero`/`one`) events once that run completes, polled from
     /// the heartbeat.
     pub(crate) result_pending: bool,
+    result_revision: usize,
     /// Whether freed memory was given back to the OS since the last search
     /// (done once, when skim becomes idle).
     memory_released: bool,
@@ -327,6 +328,7 @@ impl Default for App {
             reader_done: false,
             load_event_fired: false,
             result_pending: false,
+            result_revision: 0,
             memory_released: false,
             last_focused: None,
         }
@@ -417,6 +419,7 @@ impl App {
             reader_done: false,
             load_event_fired: false,
             result_pending: false,
+            result_revision: 0,
             memory_released: false,
             last_focused: None,
         }
@@ -549,10 +552,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(event) = event {
-                    events.push(Event::MatchCardinality(
-                        event,
-                        self.item_list.matcher_generation.load(Ordering::Acquire),
-                    ));
+                    events.push(Event::MatchCardinality(event, self.result_revision));
                 }
             }
         }
@@ -560,13 +560,14 @@ impl App {
         events
     }
 
-    fn handle_match_cardinality(&mut self, event: SkimEvent, generation: usize) -> Result<Vec<Event>> {
+    fn handle_match_cardinality(&mut self, event: SkimEvent, revision: usize) -> Result<Vec<Event>> {
         // A result binding or queued input can change the search before this binding runs.
         if self.pending_matcher_restart
             || !self.pending_reload_env.is_empty()
             || self.result_pending
+            || self.item_pool.num_not_taken() != 0
             || self.matcher_control.cancelled()
-            || generation != self.item_list.matcher_generation.load(Ordering::Acquire)
+            || revision != self.result_revision
         {
             return Ok(Vec::new());
         }
@@ -806,13 +807,7 @@ impl App {
                 if !completion_events.is_empty() {
                     tui.event_tx.try_send(Event::Render)?;
                     for evt in completion_events {
-                        if let Event::Key(key) = evt {
-                            for action in self.handle_key(&key) {
-                                tui.event_tx.try_send(action)?;
-                            }
-                        } else {
-                            tui.event_tx.try_send(evt)?;
-                        }
+                        tui.event_tx.try_send(evt)?;
                     }
                 }
 
@@ -885,8 +880,13 @@ impl App {
                     tui.event_tx.try_send(evt)?;
                 }
             }
-            Event::MatchCardinality(event, generation) => {
-                for evt in self.handle_match_cardinality(*event, *generation)? {
+            Event::MatchCardinality(event, revision) => {
+                // Like a key event, put dispatch behind actions already in the queue.
+                tui.event_tx
+                    .try_send(Event::DispatchMatchCardinality(*event, *revision))?;
+            }
+            Event::DispatchMatchCardinality(event, revision) => {
+                for evt in self.handle_match_cardinality(*event, *revision)? {
                     tui.event_tx.try_send(evt)?;
                 }
                 tui.event_tx.try_send(Event::Render)?;
@@ -1551,6 +1551,7 @@ impl App {
             self.matcher_control.kill();
             self.matcher_control = MatcherControl::default();
             self.result_pending = false;
+            self.result_revision += 1;
             self.item_list.matcher_generation.fetch_add(1, Ordering::AcqRel);
             self.item_list
                 .processed_items
@@ -1628,6 +1629,7 @@ impl App {
             // A new search is in flight; arm the `result`/`zero`/`one` events to
             // fire once it completes and its results are rendered.
             self.result_pending = true;
+            self.result_revision += 1;
             self.memory_released = false;
         }
     }

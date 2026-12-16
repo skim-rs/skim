@@ -1911,6 +1911,53 @@ fn drain_events(tui: &mut Tui<TestBackend>) -> Vec<Event> {
 }
 
 #[test]
+fn completion_bindings_respect_queued_input_and_new_result_batches() {
+    for (queued, bind, expected_query, accept) in [
+        (vec![], "one:accept", "", true),
+        (
+            vec![Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))],
+            "one:accept",
+            "x",
+            false,
+        ),
+        (
+            vec![
+                Event::AppendItems(vec![Arc::new("b".to_string()), Arc::new("c".to_string())]),
+                Event::Heartbeat,
+            ],
+            "one:accept",
+            "",
+            false,
+        ),
+        (
+            vec![Event::Action(Action::Unbind("load,result,one".to_string()))],
+            "load:set-query(unexpected),result:set-query(unexpected),one:accept",
+            "",
+            false,
+        ),
+    ] {
+        let mut app = App::default();
+        let mut tui = test_tui();
+        app.options.no_sort = true;
+        app.matcher = Matcher::from_options(&app.options);
+        act(&mut app, Action::Bind(bind.to_string()));
+        app.item_pool.append(vec![Arc::new("a".to_string())]);
+        app.restart_matcher(false);
+        app.reader_done = true;
+
+        for event in queued {
+            tui.event_tx.try_send(event).unwrap();
+        }
+        app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+        while let Ok(event) = tui.event_rx.try_recv() {
+            app.handle_event(&mut tui, &event).unwrap();
+        }
+        assert_eq!(app.input.value, expected_query);
+        assert_eq!(app.should_quit, accept);
+    }
+}
+
+#[test]
 fn handle_event_paste_strips_newlines_into_query() {
     let mut app = App::default();
     let mut tui = test_tui();
