@@ -63,7 +63,11 @@ use crate::common::{SKIM_ENV_REMOVES, SKIM_SHELL_ENV_CLEAR, sk_sh};
 ///   `default_shell "bash"` would leave the pane with no shell and nothing to
 ///   render. Backslashes are forward-slashed so the path survives KDL's string
 ///   escaping on Windows.
-fn zellij_config() -> String {
+/// - a single-pane layout (`skim.kdl` in `layout_dir`): the default one loads the
+///   tab-bar and status-bar WASM plugins in every new server. Loading them is the
+///   slow part of a session start and the step that wedged concurrent servers on
+///   Windows. `default_layout` takes a layout name: Zellij ignores a file path there.
+fn zellij_config(layout_dir: &Path) -> String {
     let shell = which("bash")
         .ok()
         .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
@@ -76,7 +80,10 @@ mouse_mode false
 session_serialization false
 support_kitty_keyboard_protocol false
 default_shell "{shell}"
-"#
+layout_dir "{layout_dir}"
+default_layout "skim"
+"#,
+        layout_dir = layout_dir.to_string_lossy().replace('\\', "/")
     )
 }
 
@@ -172,9 +179,9 @@ const CLIENT_OUTPUT_CAP: usize = 64 * 1024;
 const DSR_CPR_REQUEST: &[u8] = b"\x1b[6n";
 
 /// Our reply to [`DSR_CPR_REQUEST`]: a Cursor Position Report placing the cursor
-/// at the bottom-right of the 24x80 pane (`ESC [ 24 ; 80 R`), i.e. reporting a
-/// 24x80 terminal to the client's size probe.
-const CPR_REPLY: &[u8] = b"\x1b[24;80R";
+/// at the bottom-right of the 22x80 pane (`ESC [ 22 ; 80 R`), i.e. reporting a
+/// 22x80 terminal to the client's size probe.
+const CPR_REPLY: &[u8] = b"\x1b[22;80R";
 
 /// Poll `pred` until it succeeds or [`WAIT_BUDGET`] elapses. On timeout the most
 /// recent error returned by `pred` is surfaced, so a persistent failure keeps its
@@ -447,12 +454,13 @@ impl ZellijController {
 
         let tempdir = tempdir()?;
         let config = tempdir.path().join("zellij.kdl");
-        std::fs::write(&config, zellij_config())?;
+        std::fs::write(tempdir.path().join("skim.kdl"), "layout {\n    pane\n}\n")?;
+        std::fs::write(&config, zellij_config(tempdir.path()))?;
 
         let pty = native_pty_system();
         let pair = pty
             .openpty(PtySize {
-                rows: 24,
+                rows: Self::ROWS,
                 cols: 80,
                 pixel_width: 0,
                 pixel_height: 0,
@@ -556,7 +564,8 @@ impl ZellijController {
     /// Bytes we want the pane sized to for the tests (mirrors the initial
     /// `openpty`). A screen dump reflects the *pane* geometry, which the Zellij
     /// server derives from the attached client's terminal size.
-    const ROWS: u16 = 24;
+    // 22 rows: the pane size the tests were written for, when two 1-row plugin bars shared a 24-row client.
+    const ROWS: u16 = 22;
     const COLS: u16 = 80;
 
     /// Ask the client PTY to report `cols`×[`ROWS`]. Resizing (even to the same
