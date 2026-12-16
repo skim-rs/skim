@@ -456,7 +456,7 @@ where
             .tui
             .as_mut()
             .ok_or_eyre("TUI should be initialized before handling events")?;
-        if let Some(event) = self.app.ready_event(tui, event)? {
+        if let Some(event) = self.app.ready_event(event) {
             match &event.data {
                 Event::Key(key) if event.guard.is_none() => self.final_key = *key,
                 _ => self.final_event = event.data.clone(),
@@ -469,11 +469,14 @@ where
             } else {
                 self.app.handle_ready_event(tui, &event)?;
             }
-            if let Some(action) = self.app.final_action.take() {
-                self.final_event = Event::Action(action);
-            }
         }
         self.check_reader();
+        if let Some(tui) = self.tui.as_mut() {
+            self.app.dispatch_idle_completion(tui)?;
+        }
+        if let Some(action) = self.app.final_action.take() {
+            self.final_event = Event::Action(action);
+        }
         Ok(())
     }
 

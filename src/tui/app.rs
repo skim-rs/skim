@@ -163,6 +163,7 @@ pub struct App {
     /// the heartbeat.
     pub(crate) result_pending: bool,
     result_revision: usize,
+    zero_or_one_pending: Option<usize>,
     /// Whether freed memory was given back to the OS since the last search
     /// (done once, when skim becomes idle).
     memory_released: bool,
@@ -323,6 +324,7 @@ impl Default for App {
             load_event_fired: false,
             result_pending: false,
             result_revision: 0,
+            zero_or_one_pending: None,
             memory_released: false,
             last_focused: None,
         }
@@ -413,6 +415,7 @@ impl App {
             load_event_fired: false,
             result_pending: false,
             result_revision: 0,
+            zero_or_one_pending: None,
             memory_released: false,
             last_focused: None,
         }
@@ -508,9 +511,7 @@ impl App {
     /// completion events (`load`, `result`, `zero`, `one`).
     ///
     /// Each is edge-triggered by a flag so it fires once per read / search:
-    /// `load` when the reader finishes, `result` (plus `zero`/`one` from the
-    /// matcher's authoritative count) when a search completes. Called from the
-    /// heartbeat.
+    /// Poll for `load` and `result`, and remember a result that can trigger `zero` or `one`.
     fn poll_completion_events(&mut self) -> Vec<QueuedEvent> {
         let mut events = Vec::new();
 
@@ -538,14 +539,7 @@ impl App {
         if self.result_pending && self.matcher_control.stopped() {
             self.result_pending = false;
             events.push(Event::Key(SkimEvent::Result.into()).into());
-            if let Some(event) = self.current_zero_or_one_event() {
-                // Let earlier keys queue their actions before resolving this binding.
-                events.push(
-                    QueuedEvent::from(Event::Key(event.into()))
-                        .guarded_by(EventGuard::CurrentResult(self.result_revision))
-                        .deferred(),
-                );
-            }
+            self.zero_or_one_pending = (self.matcher_control.total_matches() <= 1).then_some(self.result_revision);
         }
 
         events
@@ -568,18 +562,31 @@ impl App {
         }
     }
 
-    pub(crate) fn ready_event<B: Backend>(&self, tui: &Tui<B>, mut event: QueuedEvent) -> Result<Option<QueuedEvent>>
+    pub(crate) fn ready_event(&self, event: QueuedEvent) -> Option<QueuedEvent> {
+        match event.guard {
+            Some(EventGuard::CurrentResult(revision)) if revision != self.result_revision => None,
+            _ => Some(event),
+        }
+    }
+
+    pub(crate) fn dispatch_idle_completion<B: Backend>(&mut self, tui: &mut Tui<B>) -> Result<()>
     where
         B::Error: Send + Sync + 'static,
     {
-        if std::mem::take(&mut event.defer) {
-            tui.queue_event(event)?;
-            return Ok(None);
+        // Keys and result bindings can enqueue actions. Let those actions run first.
+        if !self.should_quit
+            && self.load_event_fired
+            && tui.event_rx.is_empty()
+            && let Some(revision) = self.zero_or_one_pending
+            && let Some(event) = self.current_zero_or_one_event()
+        {
+            self.zero_or_one_pending = None;
+            let event = QueuedEvent::from(Event::Key(event.into())).guarded_by(EventGuard::CurrentResult(revision));
+            if let Some(event) = self.ready_event(event) {
+                self.handle_ready_event(tui, &event)?;
+            }
         }
-        match event.guard {
-            Some(EventGuard::CurrentResult(revision)) if revision != self.result_revision => Ok(None),
-            _ => Ok(Some(event)),
-        }
+        Ok(())
     }
 
     /// Dispatch an event from the TUI queue without a [`crate::Skim`] session.
@@ -591,13 +598,13 @@ impl App {
     where
         B::Error: Send + Sync + 'static,
     {
-        if let Some(event) = self.ready_event(tui, event)? {
+        if let Some(event) = self.ready_event(event) {
             if matches!(event.data, Event::Reload(_)) {
                 bail!("Reload requires Skim::handle_queued_event");
             }
             self.handle_ready_event(tui, &event)?;
         }
-        Ok(())
+        self.dispatch_idle_completion(tui)
     }
 
     pub(crate) fn handle_ready_event<B: Backend>(&mut self, tui: &mut Tui<B>, event: &QueuedEvent) -> Result<()>

@@ -73,24 +73,33 @@ fn memory_is_released_once_all_items_are_matched() {
 }
 
 #[test]
-fn cardinality_events_wait_for_reader_completion() {
-    let mut app = App::default();
-    app.result_pending = true;
+fn last_batch_can_finish_before_reader_eof() {
+    for (items, bind) in [
+        (vec![], "zero:accept"),
+        (vec![Arc::new("a".to_string()) as Arc<dyn SkimItem>], "one:accept"),
+    ] {
+        let mut app = App::default();
+        let mut tui = test_tui();
+        app.options.no_sort = true;
+        app.matcher = Matcher::from_options(&app.options);
+        act(&mut app, Action::Bind(bind.to_string()));
+        app.item_pool.append(items);
+        app.restart_matcher(true);
+        app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+        while let Ok(event) = tui.try_next() {
+            app.handle_queued_event(&mut tui, event).unwrap();
+        }
+        assert!(!app.result_pending);
+        assert!(!app.should_quit);
 
-    let events = app.poll_completion_events();
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(&event.data, Event::Key(key) if *key == SkimEvent::Result.key_event()))
-    );
-    assert!(events.iter().all(|event| event.guard.is_none()));
-
-    app.reader_done = true;
-    app.result_pending = true;
-    assert!(
-        app.poll_completion_events().iter().any(|event| event.guard.is_some()
-            && matches!(&event.data, Event::Key(key) if *key == SkimEvent::Zero.key_event()))
-    );
+        app.reader_done = true;
+        app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+        while let Ok(event) = tui.try_next() {
+            app.handle_queued_event(&mut tui, event).unwrap();
+        }
+        assert!(app.should_quit);
+        assert!(app.zero_or_one_pending.is_none());
+    }
 }
 
 #[test]
@@ -122,7 +131,8 @@ fn incremental_matches_report_the_full_count() {
                     .any(|(key, value)| key == name && value == expected)
             );
         }
-        assert!(!app.poll_completion_events().iter().any(|event| event.guard.is_some()));
+        app.poll_completion_events();
+        assert!(app.zero_or_one_pending.is_none());
     }
 }
 
@@ -158,9 +168,12 @@ fn cancel_disarms_pending_match_events() {
     assert!(app.result_pending);
 
     act(&mut app, Action::Cancel);
-    assert!(!app.poll_completion_events().iter().any(|event| {
-        event.guard.is_some() || matches!(&event.data, Event::Key(key) if *key == SkimEvent::Result.key_event())
-    }));
+    assert!(
+        !app.poll_completion_events()
+            .iter()
+            .any(|event| { matches!(&event.data, Event::Key(key) if *key == SkimEvent::Result.key_event()) })
+    );
+    assert!(app.zero_or_one_pending.is_none());
 }
 
 #[test]
@@ -1978,8 +1991,8 @@ fn queued_key_actions_keep_their_trigger_for_commands() {
                 let key = |name| env.iter().find(|(k, _)| k == name).unwrap().1.clone();
                 assert_eq!(key("SKIM_KEY"), key("FZF_KEY"));
                 triggers.push(key("SKIM_KEY"));
-            } else if let Some(event) = app.ready_event(&tui, event).unwrap() {
-                app.handle_ready_event(&mut tui, &event).unwrap();
+            } else {
+                app.handle_queued_event(&mut tui, event).unwrap();
             }
         }
         assert_eq!(app.last_key.as_deref(), Some("b"));
@@ -1988,29 +2001,58 @@ fn queued_key_actions_keep_their_trigger_for_commands() {
 }
 
 #[test]
-fn deferred_result_guard_is_checked_after_requeue() {
+fn result_guard_rejects_a_newer_result_with_the_same_count() {
     let mut app = App::default();
-    let mut tui = test_tui();
     app.options.no_sort = true;
     app.matcher = Matcher::from_options(&app.options);
     app.item_pool.append(vec![Arc::new("a".to_string())]);
     app.restart_matcher(false);
     app.reader_done = true;
-    let event = app
-        .poll_completion_events()
-        .into_iter()
-        .find(|event| event.guard.is_some())
-        .unwrap();
-
-    tui.queue_event(event).unwrap();
-    let event = tui.try_next().unwrap();
-    assert!(app.ready_event(&tui, event).unwrap().is_none());
+    let old =
+        QueuedEvent::from(Event::Key(SkimEvent::One.into())).guarded_by(EventGuard::CurrentResult(app.result_revision));
+    assert!(app.ready_event(old.clone()).is_some());
 
     app.restart_matcher(true);
     app.poll_completion_events();
     assert_eq!(app.current_zero_or_one_event(), Some(SkimEvent::One));
-    let deferred = tui.try_next().unwrap();
-    assert!(app.ready_event(&tui, deferred).unwrap().is_none());
+    assert!(app.ready_event(old).is_none());
+}
+
+#[test]
+fn completion_waits_for_actions_from_a_key_queued_after_result() {
+    let mut app = App::default();
+    let mut tui = test_tui();
+    app.options.no_sort = true;
+    app.matcher = Matcher::from_options(&app.options);
+    act(&mut app, Action::Bind("one:accept".to_string()));
+    app.item_pool.append(vec![Arc::new("a".to_string())]);
+    app.restart_matcher(false);
+    app.reader_done = true;
+    app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+    tui.queue_event(Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)))
+        .unwrap();
+    while let Ok(event) = tui.try_next() {
+        app.handle_queued_event(&mut tui, event).unwrap();
+    }
+    assert_eq!(app.input.value, "x");
+    assert!(!app.should_quit);
+}
+
+#[test]
+fn pending_completion_does_not_send_into_a_full_event_queue() {
+    let mut app = App::default();
+    let mut tui = test_tui();
+    (tui.event_tx, tui.event_rx) = tokio::sync::mpsc::channel(1);
+    app.reader_done = true;
+    app.result_pending = true;
+    app.poll_completion_events();
+    tui.queue_event(Event::PreviewReady).unwrap();
+
+    app.dispatch_idle_completion(&mut tui).unwrap();
+    assert!(app.zero_or_one_pending.is_some());
+    let event = tui.try_next().unwrap();
+    app.handle_queued_event(&mut tui, event).unwrap();
+    assert!(app.zero_or_one_pending.is_none());
     assert!(tui.try_next().is_err());
 }
 

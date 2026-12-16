@@ -38,19 +38,8 @@ impl TestHarness {
     ///
     /// Dispatches each queued event through the same handler as the main loop.
     pub fn tick(&mut self) -> Result<()> {
-        // Drain-and-process in a loop so events queued during processing
-        // are picked up on the next iteration.
-        loop {
-            let mut events = Vec::new();
-            while let Ok(event) = self.skim.tui_mut().try_next() {
-                events.push(event);
-            }
-            if events.is_empty() {
-                break;
-            }
-            for event in events {
-                self.process_event(event)?;
-            }
+        while let Ok(event) = self.skim.tui_mut().try_next() {
+            self.process_event(event)?;
         }
         Ok(())
     }

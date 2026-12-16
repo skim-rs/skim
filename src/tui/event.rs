@@ -23,7 +23,6 @@ pub struct QueuedEvent {
     /// The real key that triggered this work, if known.
     pub trigger_key: Option<KeyEvent>,
     pub(crate) child_env: Option<ChildEnv>,
-    pub(super) defer: bool,
 }
 
 impl From<Event> for QueuedEvent {
@@ -33,7 +32,6 @@ impl From<Event> for QueuedEvent {
             guard: None,
             trigger_key: None,
             child_env: None,
-            defer: false,
         }
     }
 }
@@ -50,13 +48,6 @@ impl QueuedEvent {
     #[must_use]
     pub fn with_trigger_key(mut self, key: Option<KeyEvent>) -> Self {
         self.trigger_key = key;
-        self
-    }
-
-    /// Move to the back of the queue once, before checking the guard.
-    #[must_use]
-    pub fn deferred(mut self) -> Self {
-        self.defer = true;
         self
     }
 }
