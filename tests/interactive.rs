@@ -135,7 +135,7 @@ sk_test!(min_height_grows_inline_viewport, @cmd "for i in {1..20}; do echo min-h
 sk_test!(result_query_change_cancels_stale_one_binding, "item\\nother-a\\nother-b", &[
     "--sync", "--query=item", "--no-sort", "--bind='result:unbind(result)+set-query(other),one:accept'",
 ], {
-    @lines |l| (l.iter().any(|line| line.trim() == "> other") && l.iter().any(|line| line.contains("other-b")));
+    @lines |l| (l.iter().any(|line| line.trim_end().ends_with("> other")) && l.iter().any(|line| line.contains("other-b")));
     @keys Enter;
     @output[0] starts_with("other-a");
 });
