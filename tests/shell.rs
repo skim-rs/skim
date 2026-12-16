@@ -149,7 +149,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
     fs::write(dir.join("completion decoy"), "wrong path\n").unwrap();
     // Start the user's shell in the existing pane, using only the test startup files.
     let launch = format!(
-        "cd {home} && exec env -i TERM=\"$TERM\" HOME={home} ZDOTDIR={home} XDG_CONFIG_HOME={home} INPUTRC=/dev/null PATH={home}/bin:\"$PATH\" {} {args}",
+        "cd {home} && exec env -i TERM=xterm-256color HOME={home} ZDOTDIR={home} XDG_CONFIG_HOME={home} INPUTRC=/dev/null PATH={home}/bin:\"$PATH\" {} {args}",
         quote(&executable)
     );
     pane.send_keys(&[Str(&launch), Enter]).unwrap();
@@ -187,8 +187,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
     assert_result("file-result", "selected file");
     wait_prompt();
 
-    let history_result = result_file("history-result");
-    pane.send_keys(&[Str(&format!("printf '%s\\n' history_target > {history_result}")), Enter])
+    pane.send_keys(&[Str("printf '%s\\n' history_target > history-result"), Enter])
         .unwrap();
     assert_result("history-result", "history_target");
     fs::remove_file(dir.join("history-result")).unwrap();

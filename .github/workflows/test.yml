@@ -125,6 +125,7 @@ jobs:
         if: matrix.build == 'linux'
         env:
           SKIM_TEST_SHELLS_REQUIRED: '1'
+          TERM: xterm-256color
         run: >-
           nix shell nixpkgs#bashInteractive nixpkgs#zsh nixpkgs#fish nixpkgs#nushell -c
           cargo nextest run --cargo-profile ci --locked --profile ci --test shell
