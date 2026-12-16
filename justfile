@@ -136,10 +136,8 @@ bench-corpora:
 bench-filters fixture="1M":
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build --release
-    TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | jq -r '.target_directory')"
-    BIN_NAME="$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[].targets[] | select( .kind | map(. == "bin") | any ) | .name')"
-    BINARY_PATH="$TARGET_DIR/release/$BIN_NAME"
+    BINARY_PATH="$(cargo build --release --bin sk --message-format=json-render-diagnostics | jq -r 'select(.executable) | .executable')"
+    BINARY_PATH="$(printf %q "$BINARY_PATH")"
     env -u SKIM_DEFAULT_OPTIONS -u SKIM_OPTIONS_FILE -u FZF_DEFAULT_OPTS -u FZF_DEFAULT_OPTS_FILE hyperfine -S "cat ./benches/fixtures/{{ fixture }}.txt | $BINARY_PATH --filter test --typos" 'cat ./benches/fixtures/{{ fixture }}.txt | fzf --filter test'
 
 pr-review id="":
