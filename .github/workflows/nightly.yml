@@ -51,7 +51,7 @@ jobs:
         # https://rust-fuzz.github.io/book/cargo-fuzz/windows/setup.html).
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-      - uses: taiki-e/install-action@v2.90.19
+      - uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-fuzz@0.13
       - name: Run fuzz targets
