@@ -48,8 +48,9 @@
 - **The TUI event channel** carries `QueuedEvent`. For a raw sender such as `Skim::event_sender()`,
   use `sender.send(event.into())`. With a `Tui`, use `tui.queue_event(event)` for a non-blocking send.
   Custom event loops can receive with `Tui::next` or `Tui::try_next` and pass the envelope to
-  `Skim::handle_queued_event` to preserve its dispatch requirements. Inspect `queued.data` to match
-  on the event payload.
+  `Skim::handle_queued_event` to preserve its dispatch requirements. Loops that use `App` without
+  `Skim` can use `App::handle_queued_event` for events other than reload. Inspect `queued.data` to
+  match on the event payload.
 - **`DisplayContext::default()`** has a width of 80 and one default matched style (before: a width of 0 and
   no matched style).
 - **Allocator:** when skim runs, it sets the mimalloc purge delay of the process to 10 ms. Set

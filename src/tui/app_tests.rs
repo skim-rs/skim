@@ -2017,7 +2017,7 @@ fn deferred_result_guard_is_checked_after_requeue() {
 #[test]
 fn completion_bindings_respect_queued_input_and_new_result_batches() {
     for (queued, bind, expected_query, accept) in [
-        (vec![], "one:accept", "", true),
+        (vec![], "one:accept+abort", "", true),
         (vec![], "result:reload(echo b),one:accept", "", false),
         (
             vec![Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))],
@@ -2059,14 +2059,33 @@ fn completion_bindings_respect_queued_input_and_new_result_batches() {
             if matches!(event.data, Event::Reload(_)) {
                 // Only Skim owns the reader. Check that the request alone invalidates `one`.
                 saw_reload = true;
-            } else if let Some(event) = app.ready_event(&tui, event).unwrap() {
-                app.handle_ready_event(&mut tui, &event).unwrap();
+            } else {
+                app.handle_queued_event(&mut tui, event).unwrap();
             }
         }
         assert_eq!(saw_reload, bind.contains(":reload("));
         assert_eq!(app.input.value, expected_query);
         assert_eq!(app.should_quit, accept);
+        assert_eq!(app.final_action, accept.then_some(Action::Accept(None)));
     }
+}
+
+#[test]
+fn heartbeat_starts_matching_items_added_during_a_finished_batch() {
+    let mut app = App::default();
+    let mut tui = test_tui();
+    app.options.no_sort = true;
+    app.matcher = Matcher::from_options(&app.options);
+    app.item_pool.append(vec![Arc::new("a".to_string())]);
+    app.restart_matcher(false);
+    app.reader_done = true;
+    app.item_pool.append(vec![Arc::new("b".to_string())]);
+
+    app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+
+    assert_eq!(app.item_pool.num_not_taken(), 0);
+    assert_eq!(app.matcher_control.total_matches(), 2);
+    assert!(app.result_pending);
 }
 
 #[test]

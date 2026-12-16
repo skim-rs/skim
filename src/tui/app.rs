@@ -582,22 +582,37 @@ impl App {
         }
     }
 
+    /// Dispatch an event from the TUI queue without a [`crate::Skim`] session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if dispatch fails or if the event needs the session's reader.
+    pub fn handle_queued_event<B: Backend>(&mut self, tui: &mut Tui<B>, event: QueuedEvent) -> Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        if let Some(event) = self.ready_event(tui, event)? {
+            if matches!(event.data, Event::Reload(_)) {
+                bail!("Reload requires Skim::handle_queued_event");
+            }
+            self.handle_ready_event(tui, &event)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn handle_ready_event<B: Backend>(&mut self, tui: &mut Tui<B>, event: &QueuedEvent) -> Result<()>
     where
         B::Error: Send + Sync + 'static,
     {
         if let (Some(EventGuard::CurrentResult(_)), Event::Key(key)) = (event.guard, &event.data) {
             // Do not queue actions that would outlive the result check.
-            for action_event in self.handle_key(key) {
-                if let Event::Action(action) = action_event {
-                    for effect in self.handle_action(&action, event.trigger_key)? {
-                        tui.queue_event(effect.with_trigger_key(event.trigger_key))?;
-                    }
-                } else {
-                    tui.queue_event(action_event)?;
+            for action in self.handle_key(key) {
+                self.dispatch_event(tui, &action, event.trigger_key)?;
+                if self.should_quit {
+                    break;
                 }
             }
-            tui.queue_event(Event::Render)
+            Ok(())
         } else {
             self.dispatch_event(tui, &event.data, event.trigger_key)
         }
@@ -841,6 +856,10 @@ impl App {
                     for evt in completion_events {
                         tui.queue_event(evt)?;
                     }
+                    // The matcher interval can be off when an app appends items to a running batch.
+                    if self.item_pool.num_not_taken() > 0 {
+                        self.restart_matcher(false);
+                    }
                 }
 
                 // Check if a debounced preview run needs to be executed
@@ -902,6 +921,9 @@ impl App {
             Event::Action(act) => {
                 for evt in self.handle_action(act, trigger_key)? {
                     tui.queue_event(evt.with_trigger_key(trigger_key))?;
+                }
+                if self.should_quit && self.final_action.is_none() {
+                    self.final_action = Some(act.clone());
                 }
                 tui.queue_event(Event::Render)?;
             }

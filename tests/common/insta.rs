@@ -56,11 +56,10 @@ impl TestHarness {
     }
 
     fn process_event(&mut self, event: QueuedEvent) -> Result<()> {
-        let data = event.data.clone();
         let _guard = self.runtime.enter();
         self.skim.handle_queued_event(event)?;
         if self.skim.app().should_quit && self.final_event.is_none() {
-            self.final_event = Some(data);
+            self.final_event = Some(self.skim.final_event().clone());
         }
         Ok(())
     }
