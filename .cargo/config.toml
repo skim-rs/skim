@@ -1,0 +1,4 @@
+# Windows gives the main thread 1 MiB of stack. Unoptimized builds (dev, the CI test
+# profile) overflow it in clap's generated `SkimOptions` parser before `sk` does anything.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "link-arg=/STACK:8388608"]
