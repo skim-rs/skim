@@ -19,6 +19,8 @@ pub enum Event {
     Render,
     /// A key was pressed
     Key(KeyEvent),
+    /// A final `zero` or `one` binding and the search generation it belongs to.
+    MatchCardinality(crate::binds::SkimEvent, usize),
     /// Text was pasted (bracketed paste)
     Paste(String),
     /// A mouse event occurred

@@ -79,17 +79,14 @@ fn cardinality_events_wait_for_reader_completion() {
             .iter()
             .any(|event| matches!(event, Event::Key(key) if *key == crate::binds::SkimEvent::Result.key_event()))
     );
-    assert!(events.iter().all(|event| {
-        !matches!(event, Event::Key(key) if *key == crate::binds::SkimEvent::Zero.key_event()
-            || *key == crate::binds::SkimEvent::One.key_event())
-    }));
+    assert!(!events.iter().any(|event| matches!(event, Event::MatchCardinality(..))));
 
     app.reader_done = true;
     app.result_pending = true;
     assert!(
         app.poll_completion_events()
             .iter()
-            .any(|event| matches!(event, Event::Key(key) if *key == crate::binds::SkimEvent::Zero.key_event()))
+            .any(|event| matches!(event, Event::MatchCardinality(SkimEvent::Zero, _)))
     );
 }
 
@@ -122,8 +119,11 @@ fn incremental_matches_report_the_full_count() {
                     .any(|(key, value)| key == name && value == expected)
             );
         }
-        assert!(!app.poll_completion_events().iter().any(|event| matches!(event,
-            Event::Key(key) if *key == SkimEvent::Zero.key_event() || *key == SkimEvent::One.key_event())));
+        assert!(
+            !app.poll_completion_events()
+                .iter()
+                .any(|event| matches!(event, Event::MatchCardinality(..)))
+        );
     }
 }
 
@@ -159,9 +159,33 @@ fn cancel_disarms_pending_match_events() {
     assert!(app.result_pending);
 
     act(&mut app, Action::Cancel);
-    assert!(!app.poll_completion_events().iter().any(|event| matches!(event,
-        Event::Key(key) if [SkimEvent::Result, SkimEvent::Zero, SkimEvent::One]
-            .iter().any(|event| *key == event.key_event()))));
+    assert!(!app.poll_completion_events().iter().any(|event| {
+        matches!(event, Event::MatchCardinality(..))
+            || matches!(event, Event::Key(key) if *key == SkimEvent::Result.key_event())
+    }));
+}
+
+#[test]
+fn next_batch_reclaims_items_from_a_cancelled_batch() {
+    let mut app = App::default();
+    app.item_pool.append(vec![Arc::new("first".to_string())]);
+    app.restart_matcher(false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !app.matcher_control.stopped() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    app.item_pool.append(vec![Arc::new("claimed".to_string())]);
+    assert_eq!(app.item_pool.take_indices().len(), 1);
+    act(&mut app, Action::Cancel);
+    app.item_pool.append(vec![Arc::new("last".to_string())]);
+    app.restart_matcher(false);
+    while !app.matcher_control.stopped() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(app.matcher_control.get_num_processed(), 3);
+    assert_eq!(app.matcher_control.total_matches(), 3);
 }
 
 #[test]

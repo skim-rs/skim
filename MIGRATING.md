@@ -40,7 +40,8 @@
 - **`ItemList::append`** takes `(&pool, &mut Vec<MatchEntry>)`.
 - **`Event::RunExecute(cmd)`** → `Event::RunExecute(cmd, env, unset_env)`.
 - **`SkimWidget`** is private. `Header` and `ItemList` no longer have `from_options`, `render` or `_default`.
-- **`Action` and `Event`** have a new `ToggleZoom` variant. Add it to an exhaustive `match`.
+- **`Action` and `Event`** have a new `ToggleZoom` variant. `Event` also has `MatchCardinality`.
+  Add the new variants to exhaustive matches.
 - **`DisplayContext::default()`** has a width of 80 and one default matched style (before: a width of 0 and
   no matched style).
 - **Allocator:** when skim runs, it sets the mimalloc purge delay of the process to 10 ms. Set

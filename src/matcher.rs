@@ -143,6 +143,10 @@ impl MatcherControl {
         self.interrupt.store(true, Ordering::Relaxed);
     }
 
+    pub(crate) fn cancelled(&self) -> bool {
+        self.interrupt.load(Ordering::Relaxed)
+    }
+
     /// Returns true if the matcher has stopped (either completed or killed).
     #[must_use]
     pub fn stopped(&self) -> bool {

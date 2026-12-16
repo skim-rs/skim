@@ -543,15 +543,40 @@ impl App {
             self.result_pending = false;
             events.push(Event::Key(SkimEvent::Result.into()));
             if self.reader_done && self.item_pool.num_not_taken() == 0 {
-                match self.matcher_control.total_matches() {
-                    0 => events.push(Event::Key(SkimEvent::Zero.into())),
-                    1 => events.push(Event::Key(SkimEvent::One.into())),
-                    _ => {}
+                let event = match self.matcher_control.total_matches() {
+                    0 => Some(SkimEvent::Zero),
+                    1 => Some(SkimEvent::One),
+                    _ => None,
+                };
+                if let Some(event) = event {
+                    events.push(Event::MatchCardinality(
+                        event,
+                        self.item_list.matcher_generation.load(Ordering::Acquire),
+                    ));
                 }
             }
         }
 
         events
+    }
+
+    fn handle_match_cardinality(&mut self, event: SkimEvent, generation: usize) -> Result<Vec<Event>> {
+        // A result binding or queued input can change the search before this binding runs.
+        if self.pending_matcher_restart
+            || !self.pending_reload_env.is_empty()
+            || self.result_pending
+            || self.matcher_control.cancelled()
+            || generation != self.item_list.matcher_generation.load(Ordering::Acquire)
+        {
+            return Ok(Vec::new());
+        }
+        let mut events = Vec::new();
+        for action in self.handle_key(&event.key_event()) {
+            if let Event::Action(action) = action {
+                events.extend(self.handle_action(&action)?);
+            }
+        }
+        Ok(events)
     }
 
     /// Gives back the spare capacity of the item pool and any memory that the
@@ -781,7 +806,13 @@ impl App {
                 if !completion_events.is_empty() {
                     tui.event_tx.try_send(Event::Render)?;
                     for evt in completion_events {
-                        tui.event_tx.try_send(evt)?;
+                        if let Event::Key(key) = evt {
+                            for action in self.handle_key(&key) {
+                                tui.event_tx.try_send(action)?;
+                            }
+                        } else {
+                            tui.event_tx.try_send(evt)?;
+                        }
                     }
                 }
 
@@ -853,6 +884,12 @@ impl App {
                 for evt in events {
                     tui.event_tx.try_send(evt)?;
                 }
+            }
+            Event::MatchCardinality(event, generation) => {
+                for evt in self.handle_match_cardinality(*event, *generation)? {
+                    tui.event_tx.try_send(evt)?;
+                }
+                tui.event_tx.try_send(Event::Render)?;
             }
             Event::Paste(text) => {
                 // Strip newlines/carriage returns from pasted text so they don't
@@ -1540,6 +1577,8 @@ impl App {
 
         let matcher_stopped = self.matcher_control.stopped();
         if force || (matcher_stopped && self.item_pool.num_not_taken() > 0) {
+            // A cancelled batch can take items without publishing its matches.
+            let force = force || self.matcher_control.cancelled();
             trace!("restarting matcher, force={force}");
             // Reset debounce timer on any restart to prevent interference
             self.last_matcher_restart = std::time::Instant::now();

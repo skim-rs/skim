@@ -117,7 +117,7 @@ jobs:
             $env:SKIM_TEST_OTHER_PASSWORD = $password
           }
           # Not `--all-targets` (would run benches) nor `--examples` (no tests; clippy checks they build).
-          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests
+          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests -E 'not binary(shell)'
       - name: Install Nix for shell tests
         if: matrix.build == 'linux'
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
@@ -189,7 +189,7 @@ jobs:
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
-        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --tests
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --tests -E 'not binary(shell)'
 
   coverage:
     runs-on: ubuntu-latest
@@ -208,7 +208,7 @@ jobs:
       - name: "Run tests with coverage"
         # Do not use `--all-targets` to avoid running benches
         run: |
-          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --tests --no-report
+          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --tests --no-report -E 'not binary(shell)'
           cargo +nightly llvm-cov report --profile ci --cobertura --output-path coverage.xml
           cargo +nightly llvm-cov report --profile ci --html
           echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --profile ci | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
