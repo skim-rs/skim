@@ -65,7 +65,7 @@ jobs:
         # installs via winget below.
         name: Install zellij (Linux/macOS)
         if: runner.os != 'Windows'
-        uses: taiki-e/install-action@v2.90.19
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: zellij@0.44.3
       - name: Install zellij (Windows)
@@ -94,7 +94,7 @@ jobs:
         run: rustup toolchain install
       - &nextest-install
         name: Install nextest
-        uses: taiki-e/install-action@v2.90.19
+        uses: taiki-e/install-action@v2.91.1
         with:
           tool: nextest@0.9
       - &cache
@@ -190,7 +190,7 @@ jobs:
       - *checkout
       - *toolchain
       - *nextest-install
-      - uses: taiki-e/install-action@v2.90.19
+      - uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-llvm-cov@0.8
       - *cache
@@ -312,7 +312,7 @@ jobs:
       - *checkout
       - *toolchain
       - *cache
-      - uses: taiki-e/install-action@v2.90.19
+      - uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-public-api@0.52
       - run: rustup toolchain install nightly-x86_64-unknown-linux-gnu
