@@ -17,7 +17,7 @@ __skim_select__() {
     -o -type f -print \
     -o -type d -print \
     -o -type l -print 2> /dev/null | cut -b3-"}"
-	eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" "$(__skimcmd)" --popup-name='skim: files' -m "$@" | while read -r item; do
+	eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" __skimcmd --popup-name='skim: files' -m "$@" | while read -r item; do
 		printf '%q ' "$item"
 	done
 	echo
@@ -25,9 +25,13 @@ __skim_select__() {
 
 if [[ $- =~ i ]]; then
 
+	# Runs sk instead of printing the command: shellharden quotes a $(...) call, which breaks word splitting.
 	__skimcmd() {
-		[ "$TMUX_PANE" != "" ] && { [ "${SKIM_TMUX:-0}" != 0 ] || [ "$SKIM_TMUX_OPTS" != "" ]; } &&
-			echo "sk --tmux=${SKIM_TMUX_OPTS:-center,${SKIM_TMUX_HEIGHT:-40%}}" || echo "sk"
+		if [ "$TMUX_PANE" != "" ] && { [ "${SKIM_TMUX:-0}" != 0 ] || [ "$SKIM_TMUX_OPTS" != "" ]; }; then
+			sk --tmux="${SKIM_TMUX_OPTS:-center,${SKIM_TMUX_HEIGHT:-40%}}" "$@"
+		else
+			sk "$@"
+		fi
 	}
 
 	skim-file-widget() {
@@ -40,7 +44,7 @@ if [[ $- =~ i ]]; then
 		local cmd dir
 		cmd="${SKIM_ALT_C_COMMAND:-"command find -L . -mindepth 1 \\( -path '*/\\.*' -o -fstype 'sysfs' -o -fstype 'devfs' -o -fstype 'devtmpfs' -o -fstype 'proc' \\) -prune \
     -o -type d -printf '%P\\n' 2>/dev/null"}"
-		dir=$(eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_ALT_C_OPTS" "$(__skimcmd)" --popup-name='skim: directories' --no-multi)
+		dir=$(eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_ALT_C_OPTS" __skimcmd --popup-name='skim: directories' --no-multi)
 		if [ "$dir" != "" ]; then
 		  printf 'cd %q' "$dir"
 		fi
@@ -65,7 +69,7 @@ if [[ $- =~ i ]]; then
         { cmd = cmd "\n" $0 }
         END { if (cmd != "" && !seen[cmd]++) printf "%s%d%s\t%s%c", c_idx, HISTCMD - idx, c_reset, cmd, 0 }
       ' |
-				SKIM_DEFAULT_OPTIONS="$SKIM_DEFAULT_OPTIONS -n2..,.. --bind=ctrl-r:toggle-sort $SKIM_CTRL_R_OPTS --no-multi --read0 --multiline $ansi_opt" "$(__skimcmd)" --popup-name='skim: command history' --query "$READLINE_LINE"
+				SKIM_DEFAULT_OPTIONS="$SKIM_DEFAULT_OPTIONS -n2..,.. --bind=ctrl-r:toggle-sort $SKIM_CTRL_R_OPTS --no-multi --read0 --multiline $ansi_opt" __skimcmd --popup-name='skim: command history' --query "$READLINE_LINE"
 		) || return
 		echo -e "\033[0m"
 		READLINE_LINE=${output#*$'\t'}
