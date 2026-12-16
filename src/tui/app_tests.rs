@@ -2390,6 +2390,14 @@ fn from_options_threads_sets_matcher_pool_size() {
 }
 
 #[test]
+fn from_options_zero_threads_uses_all_available_threads() {
+    let mut options = SkimOptions::default();
+    options.threads = Some(0);
+    let app = App::from_options(options, Arc::default(), String::new());
+    assert_eq!(app.matcher_pool.num_threads(), *NUM_THREADS);
+}
+
+#[test]
 fn run_preview_renders_positioned_text() {
     let mut app = app_with_one(Arc::new(PositionedTextItem));
     app.options.preview = Some("ignored".to_string());

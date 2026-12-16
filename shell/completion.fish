@@ -100,7 +100,7 @@ show-score\t'Display the item\'s match score before its value in the item list (
 show-index\t'Display the item\'s index before its value in the item list'
 single-reader\t'Limit the reader thread pool to a single thread'
 single-matcher\t'Limit the matcher thread pool to a single thread'"
-complete -c sk -l threads -d 'Number of matcher threads to use (default: 2/3 of the available threads)' -r
+complete -c sk -l threads -d 'Number of matcher threads to use, 0 for all available threads (default: 2/3 of the available threads)' -r
 complete -c sk -l hscroll-off -r
 complete -c sk -l jump-labels -r
 complete -c sk -l tail -r
