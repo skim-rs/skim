@@ -40,8 +40,12 @@
 - **`ItemList::append`** takes `(&pool, &mut Vec<MatchEntry>)`.
 - **`Event::RunExecute(cmd)`** → `Event::RunExecute(cmd, env, unset_env)`.
 - **`SkimWidget`** is private. `Header` and `ItemList` no longer have `from_options`, `render` or `_default`.
-- **`Action` and `Event`** have a new `ToggleZoom` variant. `Event` also has `MatchCardinality`
-  and `DispatchMatchCardinality`. Add the new variants to exhaustive matches.
+- **`Action` and `Event`** have a new `ToggleZoom` variant. Add it to exhaustive matches.
+- **The TUI event channel** carries `QueuedEvent`. For a raw sender such as `Skim::event_sender()`,
+  use `sender.send(event.into())`. With a `Tui`, use `tui.queue_event(event)` for a non-blocking send.
+  Custom event loops can receive with `Tui::next` or `Tui::try_next` and pass the envelope to
+  `Skim::handle_queued_event` to preserve its dispatch requirements. Inspect `queued.data` to match
+  on the event payload.
 - **`DisplayContext::default()`** has a width of 80 and one default matched style (before: a width of 0 and
   no matched style).
 - **Allocator:** when skim runs, it sets the mimalloc purge delay of the process to 10 ms. Set

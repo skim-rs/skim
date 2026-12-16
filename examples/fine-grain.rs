@@ -21,7 +21,7 @@ async fn main() -> Result<()> {
     let output = skim
         .run_until(async move {
             for i in 1..=10 {
-                let _ = event_tx.try_send(Event::ClearItems);
+                let _ = event_tx.try_send(Event::ClearItems.into());
                 let _ = tx_item.send(vec![Arc::new(format!("item {i}")) as Arc<dyn SkimItem>].into());
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }

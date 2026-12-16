@@ -589,7 +589,7 @@ impl Preview {
                 {
                     *content = PreviewContent::Text(Text::raw(error));
                 }
-                let _ = event_tx.blocking_send(Event::PreviewReady);
+                let _ = event_tx.blocking_send(Event::PreviewReady.into());
             }
         }));
     }
@@ -642,7 +642,7 @@ impl Preview {
 
                 if let Ok(mut c) = content.write() {
                     *c = res;
-                    let _ = event_tx_clone.blocking_send(Event::PreviewReady);
+                    let _ = event_tx_clone.blocking_send(Event::PreviewReady.into());
                 }
             }));
 
@@ -769,7 +769,7 @@ impl Preview {
                 }
 
                 trace!("read complete");
-                let _ = event_tx_clone.blocking_send(Event::PreviewReady);
+                let _ = event_tx_clone.blocking_send(Event::PreviewReady.into());
             }));
         } else {
             trace!("spawning preview cmd {cmd}");
@@ -805,7 +805,7 @@ impl Preview {
                 Ok(child) => child,
                 Err(error) => {
                     log::info!("Shell cmd in error: {error:?}");
-                    let _ = event_tx_clone.blocking_send(Event::PreviewReady);
+                    let _ = event_tx_clone.blocking_send(Event::PreviewReady.into());
                     return Ok(());
                 }
             };
@@ -872,7 +872,7 @@ impl Preview {
 
                 if !cancelled.load(Ordering::Acquire) {
                     trace!("sending ready ping");
-                    let _ = event_tx_clone.blocking_send(Event::PreviewReady);
+                    let _ = event_tx_clone.blocking_send(Event::PreviewReady.into());
                 }
             }));
         }

@@ -23,7 +23,7 @@ mod tests;
 use super::actions::Action;
 use super::header::Header;
 use super::item_list::ItemList;
-use super::{Event, Tui, input, preview};
+use super::{Event, EventGuard, QueuedEvent, Tui, input, preview};
 use crate::binds::SkimEvent;
 use crate::thread_pool::{self, ThreadPool};
 use crossterm::event::{KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -518,7 +518,7 @@ impl App {
     /// `load` when the reader finishes, `result` (plus `zero`/`one` from the
     /// matcher's authoritative count) when a search completes. Called from the
     /// heartbeat.
-    fn poll_completion_events(&mut self) -> Vec<Event> {
+    fn poll_completion_events(&mut self) -> Vec<QueuedEvent> {
         let mut events = Vec::new();
 
         if self.reader_done
@@ -527,7 +527,7 @@ impl App {
             && self.item_pool.num_not_taken() == 0
         {
             self.load_event_fired = true;
-            events.push(Event::Key(SkimEvent::Load.into()));
+            events.push(Event::Key(SkimEvent::Load.into()).into());
         }
 
         // Idle: all items read and matched, and the results are displayed.
@@ -544,40 +544,71 @@ impl App {
 
         if self.result_pending && self.matcher_control.stopped() {
             self.result_pending = false;
-            events.push(Event::Key(SkimEvent::Result.into()));
-            if self.reader_done && self.item_pool.num_not_taken() == 0 {
-                let event = match self.matcher_control.total_matches() {
-                    0 => Some(SkimEvent::Zero),
-                    1 => Some(SkimEvent::One),
-                    _ => None,
-                };
-                if let Some(event) = event {
-                    events.push(Event::MatchCardinality(event, self.result_revision));
-                }
+            events.push(Event::Key(SkimEvent::Result.into()).into());
+            if let Some(event) = self.current_zero_or_one_event() {
+                // Let earlier keys queue their actions before resolving this binding.
+                events.push(
+                    QueuedEvent::from(Event::Key(event.into()))
+                        .guarded_by(EventGuard::CurrentResult(self.result_revision))
+                        .deferred(),
+                );
             }
         }
 
         events
     }
 
-    fn handle_match_cardinality(&mut self, event: SkimEvent, revision: usize) -> Result<Vec<Event>> {
-        // A result binding or queued input can change the search before this binding runs.
+    fn current_zero_or_one_event(&self) -> Option<SkimEvent> {
         if self.pending_matcher_restart
             || !self.pending_reload_env.is_empty()
+            || !self.reader_done
+            || !self.matcher_control.stopped()
             || self.result_pending
             || self.item_pool.num_not_taken() != 0
             || self.matcher_control.cancelled()
-            || revision != self.result_revision
         {
-            return Ok(Vec::new());
+            return None;
         }
-        let mut events = Vec::new();
-        for action in self.handle_key(&event.key_event()) {
-            if let Event::Action(action) = action {
-                events.extend(self.handle_action(&action)?);
+        match self.matcher_control.total_matches() {
+            0 => Some(SkimEvent::Zero),
+            1 => Some(SkimEvent::One),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ready_event<B: Backend>(&self, tui: &Tui<B>, mut event: QueuedEvent) -> Result<Option<QueuedEvent>>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        if std::mem::take(&mut event.defer) {
+            tui.queue_event(event)?;
+            return Ok(None);
+        }
+        match event.guard {
+            Some(EventGuard::CurrentResult(revision)) if revision != self.result_revision => Ok(None),
+            _ => Ok(Some(event)),
+        }
+    }
+
+    pub(crate) fn handle_ready_event<B: Backend>(&mut self, tui: &mut Tui<B>, event: &QueuedEvent) -> Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        if let (Some(EventGuard::CurrentResult(_)), Event::Key(key)) = (event.guard, &event.data) {
+            // Do not queue actions that would outlive the result check.
+            for event in self.handle_key(key) {
+                if let Event::Action(action) = event {
+                    for effect in self.handle_action(&action)? {
+                        tui.queue_event(effect)?;
+                    }
+                } else {
+                    tui.queue_event(event)?;
+                }
             }
+            tui.queue_event(Event::Render)
+        } else {
+            self.handle_event(tui, &event.data)
         }
-        Ok(events)
     }
 
     /// Gives back the spare capacity of the item pool and any memory that the
@@ -734,7 +765,7 @@ impl App {
                 }
             }
             if preview_ready {
-                let _ = tui.event_tx.try_send(Event::PreviewReady);
+                let _ = tui.queue_event(Event::PreviewReady);
             }
         } else if let Some(cb) = &self.options.preview_fn {
             let selection: Vec<Arc<dyn SkimItem>>;
@@ -776,7 +807,7 @@ impl App {
                 // Matcher output is applied to the item list during rendering,
                 // so this is where result-driven focus changes become observable.
                 if let Some(event) = self.take_focus_event() {
-                    tui.event_tx.try_send(event)?;
+                    tui.queue_event(event)?;
                 }
             }
             Event::Heartbeat | Event::Tick => {
@@ -795,7 +826,7 @@ impl App {
                     debug!("Triggering render");
                     self.needs_render.store(false, Ordering::Relaxed);
                     self.last_render_timer = std::time::Instant::now();
-                    tui.event_tx.try_send(Event::Render)?;
+                    tui.queue_event(Event::Render)?;
                 }
 
                 // Fire the reader/matcher-completion events (`load`, `result`,
@@ -805,9 +836,9 @@ impl App {
                 // that inspects the list (e.g. `load:first`) sees the final one.
                 let completion_events = self.poll_completion_events();
                 if !completion_events.is_empty() {
-                    tui.event_tx.try_send(Event::Render)?;
+                    tui.queue_event(Event::Render)?;
                     for evt in completion_events {
-                        tui.event_tx.try_send(evt)?;
+                        tui.queue_event(evt)?;
                     }
                 }
 
@@ -870,26 +901,15 @@ impl App {
             Event::Action(act) => {
                 let events = self.handle_action(act)?;
                 for evt in events {
-                    tui.event_tx.try_send(evt)?;
+                    tui.queue_event(evt)?;
                 }
-                tui.event_tx.try_send(Event::Render)?;
+                tui.queue_event(Event::Render)?;
             }
             Event::Key(key) => {
                 let events = self.handle_key(key);
                 for evt in events {
-                    tui.event_tx.try_send(evt)?;
+                    tui.queue_event(evt)?;
                 }
-            }
-            Event::MatchCardinality(event, revision) => {
-                // Like a key event, put dispatch behind actions already in the queue.
-                tui.event_tx
-                    .try_send(Event::DispatchMatchCardinality(*event, *revision))?;
-            }
-            Event::DispatchMatchCardinality(event, revision) => {
-                for evt in self.handle_match_cardinality(*event, *revision)? {
-                    tui.event_tx.try_send(evt)?;
-                }
-                tui.event_tx.try_send(Event::Render)?;
             }
             Event::Paste(text) => {
                 // Strip newlines/carriage returns from pasted text so they don't
@@ -899,7 +919,7 @@ impl App {
                     self.input.insert_str(&cleaned);
                     let events = self.on_query_changed();
                     for evt in events {
-                        tui.event_tx.try_send(evt)?;
+                        tui.queue_event(evt)?;
                     }
                 }
             }
@@ -911,7 +931,7 @@ impl App {
             Event::Mouse(mouse_event) => {
                 let events = self.handle_mouse(*mouse_event)?;
                 for evt in events {
-                    tui.event_tx.try_send(evt)?;
+                    tui.queue_event(evt)?;
                 }
             }
             Event::InvalidInput => {
@@ -951,10 +971,14 @@ impl App {
         let normalized_key = KeyEvent::new(key.code, key.modifiers);
         debug!("key event: {key:?}, normalized: {normalized_key:?}");
 
-        // Record real key presses for `SKIM_KEY`/`FZF_KEY`, but not the
-        // synthetic `start`/`load`/`change`/… events routed through the keymap.
-        if crate::binds::SkimEvent::from_key_code(key.code).is_none() {
-            self.last_key = Some(crate::binds::key_name(key));
+        match SkimEvent::from_key_code(key.code) {
+            // Validate that the zero or one event is still valid
+            Some(event @ (SkimEvent::Zero | SkimEvent::One)) if Some(event) != self.current_zero_or_one_event() => {
+                return Vec::new();
+            }
+            // Record real key presses, not synthetic events, for child processes.
+            None => self.last_key = Some(crate::binds::key_name(key)),
+            _ => {}
         }
 
         if let Some(act) = &self.options.keymap.get(&normalized_key) {

@@ -8,7 +8,7 @@ use eyre::Result;
 use ratatui::backend::TestBackend;
 use skim::prelude::*;
 use skim::tui::event::Action;
-use skim::tui::{Event, Size, Tui};
+use skim::tui::{Event, QueuedEvent, Size, Tui};
 use skim::{Skim, SkimItemReceiver};
 
 /// A test harness for running skim TUI tests with insta snapshots.
@@ -36,18 +36,13 @@ pub struct TestHarness {
 impl TestHarness {
     /// Process all pending events from the event queue.
     ///
-    /// This is the core method that processes events just like the real event loop
-    /// in `lib.rs`. It drains the `event_rx` channel and calls `app.handle_event()`
-    /// for each event, mimicking the actual application behavior.
-    ///
-    /// For `Event::Reload`, it delegates to `Skim::handle_reload()` — the same
-    /// method used by the production event loop.
+    /// Dispatches each queued event through the same handler as the main loop.
     pub fn tick(&mut self) -> Result<()> {
         // Drain-and-process in a loop so events queued during processing
         // are picked up on the next iteration.
         loop {
             let mut events = Vec::new();
-            while let Ok(event) = self.skim.tui_mut().event_rx.try_recv() {
+            while let Ok(event) = self.skim.tui_mut().try_next() {
                 events.push(event);
             }
             if events.is_empty() {
@@ -60,31 +55,13 @@ impl TestHarness {
         Ok(())
     }
 
-    /// Process a single event through the same logic as the production event loop.
-    ///
-    /// `Event::Reload` is handled via `Skim::handle_reload()` — the exact same
-    /// method used in production. All other events are forwarded to
-    /// `app.handle_event()`.
-    fn process_event(&mut self, event: Event) -> Result<()> {
-        if let Event::Reload(ref new_cmd) = event {
-            let new_cmd = new_cmd.clone();
-            self.skim.handle_reload(&new_cmd);
-        } else {
-            // Let the app handle the event (this may queue more events)
-            // Enter the runtime context so that tokio::spawn() calls work
-            let _guard = self.runtime.enter();
-            let (app, tui) = self.skim.app_and_tui();
-            app.handle_event(tui, &event)?;
-        }
-
-        // Check reader status, just like the production event loop
-        self.skim.check_reader();
-
-        // Track if app should quit and what the final event was
+    fn process_event(&mut self, event: QueuedEvent) -> Result<()> {
+        let data = event.data.clone();
+        let _guard = self.runtime.enter();
+        self.skim.handle_queued_event(event)?;
         if self.skim.app().should_quit && self.final_event.is_none() {
-            self.final_event = Some(event);
+            self.final_event = Some(data);
         }
-
         Ok(())
     }
 
@@ -92,8 +69,7 @@ impl TestHarness {
     ///
     /// This queues an event for processing. Call `tick()` to process queued events.
     pub fn send(&mut self, event: Event) -> Result<()> {
-        self.skim.tui_mut().event_tx.try_send(event)?;
-        Ok(())
+        self.skim.tui_ref().queue_event(event)
     }
 
     /// Send a key event and process it immediately.

@@ -428,7 +428,7 @@ fn streaming_callback_publishes_before_completion_and_cancels() {
         result_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
         ErrorKind::BrokenPipe
     );
-    assert!(tui.event_rx.try_recv().is_err());
+    assert!(tui.try_next().is_err());
 }
 
 #[test]
@@ -488,7 +488,10 @@ fn callback_pty_parses_terminal_sequences() {
                     expected.insert(0, "old");
                 }
                 assert_eq!(parser.vt.primary_screen().text(), expected);
-                assert!(matches!(tui.event_rx.try_recv(), Ok(super::Event::PreviewReady)));
+                assert!(matches!(
+                    tui.try_next().map(|event| event.data),
+                    Ok(super::Event::PreviewReady)
+                ));
             }
         }
     }
@@ -537,7 +540,10 @@ fn streaming_callback_errors_replace_output() {
             panic!("expected error text");
         };
         assert_eq!(text.to_string(), expected);
-        assert!(matches!(tui.event_rx.try_recv(), Ok(super::Event::PreviewReady)));
+        assert!(matches!(
+            tui.try_next().map(|event| event.data),
+            Ok(super::Event::PreviewReady)
+        ));
     }
 }
 

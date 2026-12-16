@@ -4,6 +4,49 @@ use crossterm::event::{KeyEvent, MouseEvent};
 
 pub use super::actions::{Action, ActionCallback, parse_action};
 
+/// A condition checked immediately before dispatching a queued event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventGuard {
+    /// Drop the event if a newer result revision has replaced this one.
+    CurrentResult(usize),
+}
+
+/// An event and its dispatch requirements.
+#[derive(Clone, Debug)]
+pub struct QueuedEvent {
+    /// The event to dispatch.
+    pub data: Event,
+    /// A condition that must still hold when dispatch starts.
+    pub guard: Option<EventGuard>,
+    pub(super) defer: bool,
+}
+
+impl From<Event> for QueuedEvent {
+    fn from(data: Event) -> Self {
+        Self {
+            data,
+            guard: None,
+            defer: false,
+        }
+    }
+}
+
+impl QueuedEvent {
+    /// Require a condition at dispatch time.
+    #[must_use]
+    pub fn guarded_by(mut self, guard: EventGuard) -> Self {
+        self.guard = Some(guard);
+        self
+    }
+
+    /// Move to the back of the queue once, before checking the guard.
+    #[must_use]
+    pub fn deferred(mut self) -> Self {
+        self.defer = true;
+        self
+    }
+}
+
 /// Events that can occur during skim's execution
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -19,10 +62,6 @@ pub enum Event {
     Render,
     /// A key was pressed
     Key(KeyEvent),
-    /// A final `zero` or `one` notification and the result revision it belongs to.
-    MatchCardinality(crate::binds::SkimEvent, usize),
-    /// A cardinality notification ready to resolve its binding after earlier key actions.
-    DispatchMatchCardinality(crate::binds::SkimEvent, usize),
     /// Text was pasted (bracketed paste)
     Paste(String),
     /// A mouse event occurred

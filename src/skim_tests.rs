@@ -295,7 +295,7 @@ fn reload_command_sees_the_state_before_the_list_is_cleared() {
         .handle_event(tui, &Event::Action(Action::Reload(Some(cmd))))
         .unwrap();
     let cmd = loop {
-        if let Event::Reload(cmd) = tui.event_rx.try_recv().unwrap() {
+        if let Event::Reload(cmd) = tui.try_next().unwrap().data {
             break cmd;
         }
     };
@@ -513,8 +513,8 @@ fn try_flush_render_emits_render_when_due() {
     // The render flag is cleared and a Render event is queued on the TUI.
     assert!(!skim.app.needs_render.load(Ordering::Relaxed));
     let mut saw_render = false;
-    while let Ok(ev) = skim.tui.as_mut().unwrap().event_rx.try_recv() {
-        if matches!(ev, Event::Render) {
+    while let Ok(ev) = skim.tui.as_mut().unwrap().try_next() {
+        if matches!(ev.data, Event::Render) {
             saw_render = true;
         }
     }

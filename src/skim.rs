@@ -16,7 +16,7 @@ use crate::reader::{Reader, ReaderControl};
 use crate::tui::actions::Action;
 #[cfg(feature = "image")]
 use crate::tui::util::detect_image_picker;
-use crate::tui::{App, Event, Size, TICK_RATE, Tui};
+use crate::tui::{App, Event, QueuedEvent, Size, TICK_RATE, Tui};
 use crate::{SkimItem, SkimItemReceiver, SkimItemSender, SkimOptions, SkimOutput};
 
 /// Stream type yielded by the IPC listener. With the `listen` feature disabled the
@@ -269,10 +269,10 @@ where
             return;
         }
         if let Some(tui) = self.tui.as_ref() {
-            if self.app.options.sync && tui.event_tx.try_send(Event::Render).is_err() {
+            if self.app.options.sync && tui.queue_event(Event::Render).is_err() {
                 return;
             }
-            if tui.event_tx.try_send(Event::Key(SkimEvent::Start.into())).is_ok() {
+            if tui.queue_event(Event::Key(SkimEvent::Start.into())).is_ok() {
                 self.start_fired = true;
             }
         }
@@ -440,12 +440,40 @@ where
     /// # Panics
     ///
     /// Panics if `init_tui` has not been called before this method.
-    pub fn event_sender(&self) -> tokio::sync::mpsc::Sender<Event> {
+    pub fn event_sender(&self) -> tokio::sync::mpsc::Sender<QueuedEvent> {
         self.tui
             .as_ref()
             .expect("TUI needs to be initialized using Skim::init_tui before getting the event sender")
             .event_tx
             .clone()
+    }
+
+    /// Process one event received from the TUI queue, including its dispatch requirements.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no TUI is initialized or if dispatch fails.
+    pub fn handle_queued_event(&mut self, event: QueuedEvent) -> Result<()> {
+        let tui = self
+            .tui
+            .as_mut()
+            .ok_or_eyre("TUI should be initialized before handling events")?;
+        if let Some(event) = self.app.ready_event(tui, event)? {
+            match &event.data {
+                Event::Key(key) if event.guard.is_none() => self.final_key = *key,
+                _ => self.final_event = event.data.clone(),
+            }
+            if let Event::Reload(cmd) = event.data {
+                self.handle_reload(&cmd);
+            } else {
+                self.app.handle_ready_event(tui, &event)?;
+            }
+            if let Some(action) = self.app.final_action.take() {
+                self.final_event = Event::Action(action);
+            }
+        }
+        self.check_reader();
+        Ok(())
     }
 
     /// Enter the TUI
@@ -670,7 +698,7 @@ where
             self.app.needs_render.store(false, Ordering::Relaxed);
             self.app.last_render_timer = std::time::Instant::now();
             if let Some(tui) = self.tui.as_ref() {
-                let _ = tui.event_tx.try_send(Event::Render);
+                let _ = tui.queue_event(Event::Render);
             }
         }
     }
@@ -710,28 +738,7 @@ where
         let items_available = self.app.item_pool.items_available.clone();
         select! {
             event = self.tui.as_mut().expect("TUI should be initialized before the event loop can start").next() => {
-                let evt = event.ok_or_eyre("Could not acquire next event")?;
-
-                if let Event::Key(k) = &evt {
-                  self.final_key.clone_from(k);
-                } else {
-                  self.final_event = evt.clone();
-                }
-
-
-                // Handle reload event separately
-                if let Event::Reload(new_cmd) = &evt {
-                    self.handle_reload(&new_cmd.clone());
-                } else {
-                    self.app.handle_event(self.tui.as_mut().expect("TUI should be initialized before handling events"), &evt)?;
-                }
-
-                if let Some(action) = self.app.final_action.take() {
-                    self.final_event = Event::Action(action);
-                }
-
-                // Check reader status and update
-                self.check_reader();
+                self.handle_queued_event(event.ok_or_eyre("Could not acquire next event")?)?;
             }
             () = async {
                 match matcher_interval {
@@ -798,7 +805,7 @@ where
                             debug!("listener: got {line}");
                             if let Ok(act) = ron::from_str::<Action>(&line) {
                                 debug!("listener: parsed into action {act:?}");
-                                if let Err(e) = event_tx_clone_ipc.try_send(Event::Action(act)) {
+                                if let Err(e) = event_tx_clone_ipc.try_send(Event::Action(act).into()) {
                                     warn!("listener: failed to send action to backend: {e:?}");
                                 }
                             }
