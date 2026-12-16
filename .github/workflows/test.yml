@@ -118,6 +118,12 @@ jobs:
           }
           # Not `--all-targets` (would run benches) nor `--examples` (no tests; clippy checks they build).
           cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests
+      - name: Show leftover test processes (Windows)
+        # Diagnoses Zellij sessions that stop rendering late in Windows runs: a dropped
+        # session may leave its pane's processes alive.
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: Get-Process | Where-Object Name -Match '^(sk|zellij|bash|conhost|OpenConsole)$' | Group-Object Name | Select-Object Count, Name, @{n='CPU'; e={[int]($_.Group | Measure-Object CPU -Sum).Sum}}
       - name: Run optional-feature tests (frizbee, image)
         env:
           LC_ALL: en_US.UTF-8
