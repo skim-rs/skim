@@ -14,33 +14,19 @@
 # Key bindings
 # ------------
 
-if 'zmodload' 'zsh/parameter' 2>'/dev/null' && (( ${+options} )); then
-  __skim_key_bindings_options="options=(${(j: :)${(kv)options[@]}})"
-  __skim_completion_options="options=(${(j: :)${(kv)options[@]}})"
-else
-  () {
-    __skim_key_bindings_options="setopt"
-    'local' '__skim_opt'
-    for __skim_opt in "${(@)${(@f)$(set -o)}%% *}"; do
-      if [[ -o "$__skim_opt" ]]; then
-        __skim_key_bindings_options+=" -o $__skim_opt"
-      else
-        __skim_key_bindings_options+=" +o $__skim_opt"
-      fi
-    done
-  }
-  () {
-    'local' '__skim_opt'
-    __skim_completion_options="setopt"
-    for __skim_opt in "${(@)${(@f)$(set -o)}%% *}"; do
-      if [[ -o "$__skim_opt" ]]; then
-        __skim_completion_options+=" -o $__skim_opt"
-      else
-        __skim_completion_options+=" +o $__skim_opt"
-      fi
-    done
-  }
-fi
+() {
+  'local' '__skim_opt'
+  __skim_key_bindings_options="setopt"
+  for __skim_opt in "${(@)${(@f)$(set -o)}%% *}"; do
+    # ZLE cannot be enabled or disabled when there is no terminal.
+    [[ $__skim_opt == zle ]] && continue
+    if [[ -o "$__skim_opt" ]]; then
+      __skim_key_bindings_options+=" -o $__skim_opt"
+    else
+      __skim_key_bindings_options+=" +o $__skim_opt"
+    fi
+  done
+}
 
 'emulate' 'zsh' '-o' 'no_aliases'
 
@@ -57,8 +43,8 @@ __fsel() {
   setopt localoptions pipefail no_aliases 2> /dev/null
   REPORTTIME_=$REPORTTIME
   unset REPORTTIME
-  eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" $(__skimcmd) --popup-name='skim: files' -m "$@" | while read item; do
-    echo -n "${(q)item} "
+  eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" __skimcmd --popup-name='skim: files' -m "$@" | while IFS= read -r item; do
+    print -rn -- "${(q)item} "
   done
   local ret=$?
   echo
@@ -70,8 +56,11 @@ __fsel() {
 }
 
 __skimcmd() {
-  [ -n "$TMUX_PANE" ] && { [ "${SKIM_TMUX:-0}" != 0 ] || [ -n "$SKIM_TMUX_OPTS" ]; } &&
-    echo "sk --tmux=${SKIM_TMUX_OPTS:-center,${SKIM_TMUX_HEIGHT:-40%}}" || echo "sk"
+  if [ -n "$TMUX_PANE" ] && { [ "${SKIM_TMUX:-0}" != 0 ] || [ -n "$SKIM_TMUX_OPTS" ]; }; then
+    sk --tmux="${SKIM_TMUX_OPTS:-center,${SKIM_TMUX_HEIGHT:-40%}}" "$@"
+  else
+    sk "$@"
+  fi
 }
 
 
@@ -101,7 +90,7 @@ skim-cd-widget() {
   setopt localoptions pipefail no_aliases 2> /dev/null
   REPORTTIME_=$REPORTTIME
   unset REPORTTIME
-  local dir="$(eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_ALT_C_OPTS" $(__skimcmd) --popup-name='skim: directories' --no-multi)"
+  local dir="$(eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_ALT_C_OPTS" __skimcmd --popup-name='skim: directories' --no-multi)"
   if ! [ -z $REPORTTIME_ ]; then
       REPORTTIME=$REPORTTIME_
   fi
@@ -158,7 +147,7 @@ skim-history-widget() {
     n=3
   fi
   selected=( $(fc -rl $fc_opts 1 | awk -v c_idx="$c_idx" -v c_date="$c_date" -v c_reset="$c_reset" -v today="$today" "$awk_filter" | sed 's/\\n/\\n\t/g' |
-    SKIM_DEFAULT_OPTIONS="$SKIM_DEFAULT_OPTIONS -n$n..,.. --bind=ctrl-r:toggle-sort $SKIM_CTRL_R_OPTS --query=${(qqq)LBUFFER} --no-multi $ansi_opt --tabstop=20 --multiline" $(__skimcmd) --popup-name='skim: command history') )
+    SKIM_DEFAULT_OPTIONS="$SKIM_DEFAULT_OPTIONS -n$n..,.. --bind=ctrl-r:toggle-sort $SKIM_CTRL_R_OPTS --query=${(qqq)LBUFFER} --no-multi $ansi_opt --tabstop=20 --multiline" __skimcmd --popup-name='skim: command history') )
   local ret=$?
   if [ -n "$selected" ]; then
     num=$selected[1]
@@ -246,8 +235,8 @@ __skim_generic_path_completion() {
       leftover=${leftover/#\/}
       [ -z "$dir" ] && dir='.'
       [ "$dir" != "/" ] && dir="${dir/%\//}"
-      matches=$(eval "$compgen $(printf %q "$dir")" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS" __skim_comprun "$cmd" ${(Q)${(Z+n+)skim_opts}} -q "$leftover" | while read item; do
-        echo -n "${(q)item}$suffix "
+      matches=$(eval "$compgen $(printf %q "$dir")" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS" __skim_comprun "$cmd" ${(Q)${(Z+n+)skim_opts}} -q "$leftover" | while IFS= read -r item; do
+        print -rn -- "${(q)item}$suffix "
       done)
       matches=${matches% }
       if [ -n "$matches" ]; then
@@ -418,6 +407,4 @@ bindkey '^I' skim-completion
 } always {
   eval $__skim_key_bindings_options
   'unset' '__skim_key_bindings_options'
-  eval $__skim_completion_options
-  'unset' '__skim_completion_options'
 }

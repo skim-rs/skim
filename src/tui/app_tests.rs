@@ -94,6 +94,40 @@ fn cardinality_events_wait_for_reader_completion() {
 }
 
 #[test]
+fn incremental_matches_report_the_full_count() {
+    for (query, last_item, expected) in [("a", "a3", "3"), ("a", "zzz", "2"), ("", "a3", "3")] {
+        let mut app = App::default();
+        app.input.value = query.to_string();
+        app.item_pool
+            .append(vec![Arc::new("a1".to_string()), Arc::new("a2".to_string())]);
+        app.restart_matcher(false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.matcher_control.stopped() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+
+        app.reader_done = true;
+        app.item_pool.append(vec![Arc::new(last_item.to_string())]);
+        app.restart_matcher(false);
+        while !app.matcher_control.stopped() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.matcher_control.total_matches().to_string(), expected);
+        for name in ["SKIM_MATCH_COUNT", "FZF_MATCH_COUNT"] {
+            assert!(
+                app.child_env()
+                    .iter()
+                    .any(|(key, value)| key == name && value == expected)
+            );
+        }
+        assert!(!app.poll_completion_events().iter().any(|event| matches!(event,
+            Event::Key(key) if *key == SkimEvent::Zero.key_event() || *key == SkimEvent::One.key_event())));
+    }
+}
+
+#[test]
 fn add_char_updates_query_and_emits_events() {
     let mut app = App::default();
     let events = act(&mut app, Action::AddChar('x'));

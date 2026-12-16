@@ -17,7 +17,7 @@ __skim_select__() {
     -o -type f -print \
     -o -type d -print \
     -o -type l -print 2> /dev/null | cut -b3-"}"
-	eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" __skimcmd --popup-name='skim: files' -m "$@" | while read -r item; do
+	eval "$cmd" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_CTRL_T_OPTS" __skimcmd --popup-name='skim: files' -m "$@" | while IFS= read -r item; do
 		printf '%q ' "$item"
 	done
 	echo
@@ -53,12 +53,13 @@ if [[ $- =~ i ]]; then
 	__skim_history__() {
 		local output
 		local c_idx='' c_reset='' ansi_opt=''
-		if [[ ! -v NO_COLOR ]]; then
+		if [ "${NO_COLOR+x}" = "" ]; then
 			c_idx="${SKIM_CTRL_R_IDX_COLOR:-\033[2m}"
 			c_reset='\033[0m'
 			ansi_opt='--ansi'
 		fi
 		output=$(
+			set +m
 			builtin fc -lnr -2147483648 |
 				last_hist=$(HISTTIMEFORMAT='' builtin history 1) awk -v last_hist="$last_hist" -v c_idx="$c_idx" -v c_reset="$c_reset" '
         BEGIN { HISTCMD = last_hist + 1; cmd = ""; idx = 0 }
@@ -71,7 +72,7 @@ if [[ $- =~ i ]]; then
       ' |
 				SKIM_DEFAULT_OPTIONS="$SKIM_DEFAULT_OPTIONS -n2..,.. --bind=ctrl-r:toggle-sort $SKIM_CTRL_R_OPTS --no-multi --read0 --multiline $ansi_opt" __skimcmd --popup-name='skim: command history' --query "$READLINE_LINE"
 		) || return
-		echo -e "\033[0m"
+		printf '\033[0m' >&2
 		READLINE_LINE=${output#*$'\t'}
 		if [ "$READLINE_POINT" = "" ]; then
 			echo "$READLINE_LINE"
@@ -94,7 +95,7 @@ if [[ $- =~ i ]]; then
 		bind -m vi-insert '"\C-t": "\C-z\C-t\C-z"'
 
 		# CTRL-R - Paste the selected command from history into the command line
-		bind -m emacs-standard '"\C-r": "\C-e \C-u\C-y\ey\C-u"$(__skim_history__)"\e\C-e\er"'
+		bind -m emacs-standard '"\C-r": "\C-e \C-u\C-y\ey\C-u`__skim_history__`\e\C-e\er"'
 		bind -m vi-command '"\C-r": "\C-z\C-r\C-z"'
 		bind -m vi-insert '"\C-r": "\C-z\C-r\C-z"'
 	else
@@ -198,7 +199,8 @@ if [[ $- =~ i ]]; then
 					leftover=${leftover/#\//}
 					[ "$dir" = "" ] && dir='.'
 					[ "$dir" != "/" ] && dir="${dir/%\//}"
-					matches=$(eval "$1 $(printf %q "$dir")" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS $2" __skim_comprun "$4" -q "$leftover" | while read -r item; do
+					# Old Bash runs completion substitutions with job control on, which stops sk on tty reads.
+					matches=$(set +m; eval "$1 $(printf %q "$dir")" | SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS $2" __skim_comprun "$4" -q "$leftover" | while IFS= read -r item; do
 						printf "%q$3 " "$item"
 					done)
 					matches=${matches% }
@@ -256,7 +258,7 @@ if [[ $- =~ i ]]; then
 		if [[ "$cur" == *"$trigger" ]]; then
 			cur=${cur:0:${#cur}-${#trigger}}
 
-			selected=$(SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS $str_arg" __skim_comprun "${rest[0]}" "${args[@]}" -q "$cur" | "$post" | tr '\n' ' ')
+			selected=$(set +m; SKIM_DEFAULT_OPTIONS="--reverse $SKIM_DEFAULT_OPTIONS $SKIM_COMPLETION_OPTS $str_arg" __skim_comprun "${rest[0]}" "${args[@]}" -q "$cur" | "$post" | tr '\n' ' ')
 			selected=${selected% } # Strip trailing space not to repeat "-o nospace"
 			if [ "$selected" != "" ]; then
 				COMPREPLY=("$selected")
@@ -329,8 +331,8 @@ if [[ $- =~ i ]]; then
 		)
 	}
 
-	d_cmds="${SKIM_COMPLETION_DIR_COMMANDS:-cd pushd rmdir}"
-	a_cmds="
+	IFS=$' \t\n' read -r -d '' -a d_cmds <<< "${SKIM_COMPLETION_DIR_COMMANDS:-cd pushd rmdir}" || :
+	a_cmds=(
   awk cat diff diff3
   emacs emacsclient ex file ftp g++ gcc gvim head hg java
   javac ld less more mvim nvim patch perl python ruby
@@ -338,40 +340,37 @@ if [[ $- =~ i ]]; then
   basename bunzip2 bzip2 chmod chown curl cp dirname du
   find git grep gunzip gzip hg jar
   ln ls mv open rm rsync scp
-  svn tar unzip zip"
+  svn tar unzip zip)
 
 	# Preserve existing completion
-	eval "$(complete |
-		sed -E '/-F/!d; / _skim/d; '"/ ($(echo "$d_cmds" "$a_cmds" | sed 's/ /|/g; s/+/\\+/g'))$/"'!d' |
-		__skim_orig_completion_filter)"
+	eval "$(complete -p "${d_cmds[@]}" "${a_cmds[@]}" 2>/dev/null |
+		sed '/-F/!d; / -F _skim/d' | __skim_orig_completion_filter)"
 
 	if type _completion_loader >/dev/null 2>&1; then
 		_skim_completion_loader=1
 	fi
 
 	__skim_defc() {
-		local cmd func opts orig_var orig def
-		cmd="$1"
-		func="$2"
-		opts="$3"
+		local cmd="$1" func="$2" orig_var orig def
+		shift 2
 		orig_var="_skim_orig_completion_${cmd//[^A-Za-z0-9_]/_}"
 		orig="${!orig_var}"
 		if [ "$orig" != "" ]; then
 			printf -v def "$orig" "$func"
 			eval "$def"
 		else
-			complete -F "$func" "$opts" "$cmd"
+			complete -F "$func" "$@" "$cmd"
 		fi
 	}
 
 	# Anything
 	for cmd in "${a_cmds[@]}"; do
-		__skim_defc "$cmd" _skim_path_completion "-o default -o bashdefault"
+		__skim_defc "$cmd" _skim_path_completion -o default -o bashdefault
 	done
 
 	# Directory
 	for cmd in "${d_cmds[@]}"; do
-		__skim_defc "$cmd" _skim_dir_completion "-o nospace -o dirnames"
+		__skim_defc "$cmd" _skim_dir_completion -o nospace -o dirnames
 	done
 
 	# Kill completion (supports empty completion trigger)
@@ -391,10 +390,10 @@ if [[ $- =~ i ]]; then
 		eval "$(complete -p "$@" 2>/dev/null | grep -v "$fn" | __skim_orig_completion_filter)"
 		for cmd in "$@"; do
 			case "$kind" in
-			dir) __skim_defc "$cmd" "$fn" "-o nospace -o dirnames" ;;
-			var) __skim_defc "$cmd" "$fn" "-o default -o nospace -v" ;;
-			alias) __skim_defc "$cmd" "$fn" "-a" ;;
-			*) __skim_defc "$cmd" "$fn" "-o default -o bashdefault" ;;
+			dir) __skim_defc "$cmd" "$fn" -o nospace -o dirnames ;;
+			var) __skim_defc "$cmd" "$fn" -o default -o nospace -v ;;
+			alias) __skim_defc "$cmd" "$fn" -a ;;
+			*) __skim_defc "$cmd" "$fn" -o default -o bashdefault ;;
 			esac
 		done
 	}

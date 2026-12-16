@@ -206,7 +206,7 @@ impl Widget for &mut App {
             && self.reader_done
             && self.matcher_control.stopped()
             && self.item_pool.num_not_taken() == 0
-            && self.matcher_control.get_num_matched() == 0
+            && self.matcher_control.total_matches() == 0
             && !self.options.no_clear_if_empty
         {
             self.item_list.clear();
@@ -542,8 +542,8 @@ impl App {
         if self.result_pending && self.matcher_control.stopped() {
             self.result_pending = false;
             events.push(Event::Key(SkimEvent::Result.into()));
-            if self.reader_done {
-                match self.matcher_control.get_num_matched() {
+            if self.reader_done && self.item_pool.num_not_taken() == 0 {
+                match self.matcher_control.total_matches() {
                     0 => events.push(Event::Key(SkimEvent::Zero.into())),
                     1 => events.push(Event::Key(SkimEvent::One.into())),
                     _ => {}
@@ -1511,6 +1511,7 @@ impl App {
         if self.query_below_min_length() {
             // Query is too short, clear items and don't run matcher
             self.matcher_control.kill();
+            self.matcher_control = MatcherControl::default();
             self.item_list.matcher_generation.fetch_add(1, Ordering::AcqRel);
             self.item_list
                 .processed_items
@@ -1648,7 +1649,7 @@ impl App {
             ("QUERY", self.input.value.clone()),
             ("POS", (self.item_list.current + 1).min(item_count).to_string()),
             ("TOTAL_COUNT", self.item_pool.len().to_string()),
-            ("MATCH_COUNT", self.matcher_control.get_num_matched().to_string()),
+            ("MATCH_COUNT", self.matcher_control.total_matches().to_string()),
             ("SELECT_COUNT", self.item_list.selection.len().to_string()),
             ("LINES", self.term_area.height.to_string()),
             ("COLUMNS", self.term_area.width.to_string()),

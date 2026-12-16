@@ -160,11 +160,18 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         };
         // A custom format can reference the entire selection with {+}.
         let write_matches = opts.filter.is_some() && opts.output_format.is_none();
+        let print_current = opts.print_current;
         let mut skim = Skim::run_until_exit(opts, rx_item).ok()?;
         if write_matches {
             filtered = Some(std::mem::take(&mut skim.app_mut().item_list));
         }
-        Some(skim.output())
+        let mut output = skim.output();
+        if print_current && let Some(matches) = &filtered {
+            output.current = (0..matches.len())
+                .filter_map(|pos| matches.get(pos))
+                .find(|item| !item.item.disabled());
+        }
+        Some(output)
     }) else {
         return Ok(135);
     };

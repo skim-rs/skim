@@ -118,6 +118,16 @@ jobs:
           }
           # Not `--all-targets` (would run benches) nor `--examples` (no tests; clippy checks they build).
           cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests
+      - name: Install Nix for shell tests
+        if: matrix.build == 'linux'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Run all shipped shell integrations
+        if: matrix.build == 'linux'
+        env:
+          SKIM_TEST_SHELLS_REQUIRED: '1'
+        run: >-
+          nix shell nixpkgs#bashInteractive nixpkgs#zsh nixpkgs#fish nixpkgs#nushell -c
+          cargo nextest run --cargo-profile ci --locked --profile ci --test shell
       - name: Show leftover test processes (Windows)
         # Diagnoses Zellij sessions that stop rendering late in Windows runs: a dropped
         # session may leave its pane's processes alive.

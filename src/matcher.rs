@@ -106,6 +106,7 @@ pub struct MatcherControl {
     interrupt: Arc<AtomicBool>,
     processed: Arc<AtomicUsize>,
     matched: Arc<AtomicUsize>,
+    previous_matches: usize,
 }
 
 impl Default for MatcherControl {
@@ -115,6 +116,7 @@ impl Default for MatcherControl {
             interrupt: Arc::new(AtomicBool::new(false)),
             processed: Default::default(),
             matched: Default::default(),
+            previous_matches: 0,
         }
     }
 }
@@ -126,10 +128,14 @@ impl MatcherControl {
         self.processed.load(Ordering::Relaxed)
     }
 
-    /// Returns the number of items that have matched so far.
+    /// Returns the number of items that have matched in this batch so far.
     #[must_use]
     pub fn get_num_matched(&self) -> usize {
         self.matched.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn total_matches(&self) -> usize {
+        self.previous_matches + self.get_num_matched()
     }
 
     /// Signals the matcher to stop processing.
@@ -346,7 +352,8 @@ impl Matcher {
                 &current_generation,
                 &needs_render,
             );
-            let control = MatcherControl::default();
+            let mut control = MatcherControl::default();
+            control.previous_matches = indices.start;
             control.matched.store(indices.len(), Ordering::Relaxed);
             control.processed.store(indices.len(), Ordering::Relaxed);
             return control;
@@ -362,6 +369,12 @@ impl Matcher {
         let matched_clone = matched.clone();
         let rank_builder = self.rank_builder.clone();
         let latest = Arc::clone(&self.latest);
+        let previous_matches = latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(batch_generation, _)| *batch_generation == generation)
+            .map_or(0, |(_, items)| items.len());
 
         // Capture the pages and their indices before another restart can reset the pool.
         let (indices, mut pages) = item_pool.take_pages();
@@ -477,6 +490,7 @@ impl Matcher {
             interrupt: interrupt_clone,
             matched: matched_clone,
             processed: processed_clone,
+            previous_matches,
         }
     }
 }

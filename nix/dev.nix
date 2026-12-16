@@ -11,6 +11,10 @@ let
   };
   tests = {
     pkgs = [
+      bashInteractive
+      fish
+      nushell
+      zsh
       cargo-nextest
       cargo-insta
       cargo-llvm-cov
