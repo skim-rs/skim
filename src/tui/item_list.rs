@@ -752,7 +752,12 @@ impl SkimWidget for ItemList {
                 this.showing_stale_items = true;
             } else {
                 if this.keep_on_reload {
-                    this.clear();
+                    // Like 5.9, `--no-clear-if-empty` keeps the selection across reloads.
+                    if this.no_clear_if_empty {
+                        this.clear_items();
+                    } else {
+                        this.clear();
+                    }
                 }
                 this.apply_processed(processed);
                 this.pre_select();
