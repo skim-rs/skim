@@ -140,7 +140,12 @@ impl Listener {
     ///
     /// Returns an error if the connection or the next pipe instance fails.
     pub async fn accept(&mut self) -> io::Result<Stream> {
-        self.server.connect().await?;
+        if let Err(err) = self.server.connect().await {
+            // A failed instance fails every later connect at once: replace it, or the accept loop spins and no new
+            // client is ever accepted.
+            self.server = self.security.create(&self.address, false)?;
+            return Err(err);
+        }
         let next = self.security.create(&self.address, false)?;
         Ok(std::mem::replace(&mut self.server, next))
     }
