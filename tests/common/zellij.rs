@@ -183,6 +183,10 @@ const DSR_CPR_REQUEST: &[u8] = b"\x1b[6n";
 /// 22x80 terminal to the client's size probe.
 const CPR_REPLY: &[u8] = b"\x1b[22;80R";
 
+/// Bracketed-paste enable (`ESC [ ? 2004 h`). The Zellij client prints it right
+/// after its IPC handshake with the server is complete.
+const CLIENT_CONNECTED: &[u8] = b"\x1b[?2004h";
+
 /// Poll `pred` until it succeeds or [`WAIT_BUDGET`] elapses. On timeout the most
 /// recent error returned by `pred` is surfaced, so a persistent failure keeps its
 /// diagnostic cause.
@@ -602,8 +606,18 @@ impl ZellijController {
         // non-zero pane geometry to render into.
         let deadline = Instant::now() + budget;
         let mut wide = false;
+        let mut connected = false;
         loop {
-            if let Ok(dump) = self.action(&["dump-screen"])
+            // On Windows the server pairs the Nth connection on its command pipe with the Nth on its
+            // reply pipe. A `zellij action` that connects during the attach client's handshake can
+            // swap their reply pipes and kill the client, so wait for the handshake to end first.
+            connected = connected
+                || self
+                    .client_output
+                    .lock()
+                    .is_ok_and(|out| out.windows(CLIENT_CONNECTED.len()).any(|w| w == CLIENT_CONNECTED));
+            if connected
+                && let Ok(dump) = self.action(&["dump-screen"])
                 && !dump.trim().is_empty()
             {
                 break;
