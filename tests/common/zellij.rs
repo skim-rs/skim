@@ -765,7 +765,13 @@ impl ZellijController {
             } else {
                 lines.join("\n")
             };
-            std::io::Error::new(std::io::ErrorKind::TimedOut, detail)
+            // The dump shows only the focused pane: the layout tells which panes (e.g. a floating popup) exist.
+            let layout = self.action(&["dump-layout"]).unwrap_or_default();
+            let layout = layout.split("new_tab_template").next().unwrap_or_default();
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("{detail}\n--- zellij layout ---\n{layout}"),
+            )
         })
     }
 
