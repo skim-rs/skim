@@ -1,0 +1,50 @@
+name: Nix Build
+
+on:
+  workflow_call:
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
+
+env:
+  CACHIX_CACHE: skim
+
+jobs:
+  build:
+    name: Build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # Push only the default package below, not every built dependency.
+          skipPush: true
+      - name: Build default package
+        run: nix build .#default --print-build-logs
+      - name: Push and pin
+        # Only the standalone workflow calls this on pushes to master or release tags.
+        if: github.event_name == 'push'
+        env:
+          # Release tags pin `skim-<system>`, master pins `skim-latest-<system>`.
+          PIN: ${{ startsWith(github.ref, 'refs/tags/') && 'skim' || 'skim-latest' }}-${{ matrix.system }}
+        run: |
+          out="$(readlink -f result)"
+          cachix push "$CACHIX_CACHE" "$out"
+          cachix pin "$CACHIX_CACHE" "$PIN" "$out" --keep-revisions 3

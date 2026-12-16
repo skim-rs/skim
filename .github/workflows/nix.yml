@@ -2,16 +2,7 @@ name: Nix
 
 on:
   workflow_dispatch:
-  # Build on PRs only when they touch the Nix files; master and tags build every time.
-  # PRs never push to the cache. Not a required check, so a skipped run does not block merges.
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/package.nix
-      # The package builds from it: a new git dependency needs a hash in nix/package.nix.
-      - Cargo.lock
-      - .github/workflows/nix.yml
+  # PR builds run in test.yml so CI Success can require them.
   push:
     branches:
       - master
@@ -22,48 +13,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CACHIX_CACHE: skim
-
 jobs:
   cachix:
-    name: Build (${{ matrix.system }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: x86_64-linux
-            runner: ubuntu-latest
-          - system: aarch64-linux
-            runner: ubuntu-24.04-arm
-          - system: aarch64-darwin
-            runner: macos-latest
+    uses: ./.github/workflows/nix-build.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
-        with:
-          name: ${{ env.CACHIX_CACHE }}
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          # Push only the default package below, not every built dependency.
-          skipPush: true
-      - name: Build default package
-        run: nix build .#default --print-build-logs
-      - name: Push and pin
-        # `push` fires only for master and release tags; manual runs must not move the shared pins.
-        if: github.event_name == 'push'
-        env:
-          # Release tags pin `skim-<system>`, master pins `skim-latest-<system>`.
-          PIN: ${{ startsWith(github.ref, 'refs/tags/') && 'skim' || 'skim-latest' }}-${{ matrix.system }}
-        run: |
-          out="$(readlink -f result)"
-          cachix push "$CACHIX_CACHE" "$out"
-          cachix pin "$CACHIX_CACHE" "$PIN" "$out" --keep-revisions 3
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
   stable-branch:
     name: Move stable branch
