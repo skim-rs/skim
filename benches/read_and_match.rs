@@ -13,7 +13,9 @@ async fn wait_until_done(mut opts: SkimOptions) -> Result<SkimOutput> {
     skim.enter().await?;
     while !skim.tick().await? {
         if skim.reader_done() && skim.matcher_stopped() {
-            skim.event_sender().send(Event::Action(Action::Accept(None))).await?;
+            skim.event_sender()
+                .send(Event::Action(Action::Accept(None)).into())
+                .await?;
         }
     }
     Ok(skim.output())
@@ -105,12 +107,12 @@ fn criterion_benchmark(c: &mut Criterion) {
                         done_since = 1;
                     }
                     if sent && done_since > 50 {
-                        s.send(Event::Action(Action::Accept(None))).await?;
+                        s.send(Event::Action(Action::Accept(None)).into()).await?;
                     } else if !sent {
-                        s.send(Event::Action(Action::AddChar('t'))).await?;
-                        s.send(Event::Action(Action::AddChar('e'))).await?;
-                        s.send(Event::Action(Action::AddChar('s'))).await?;
-                        s.send(Event::Action(Action::AddChar('t'))).await?;
+                        s.send(Event::Action(Action::AddChar('t')).into()).await?;
+                        s.send(Event::Action(Action::AddChar('e')).into()).await?;
+                        s.send(Event::Action(Action::AddChar('s')).into()).await?;
+                        s.send(Event::Action(Action::AddChar('t')).into()).await?;
                         sent = true;
                     }
                     done = true;

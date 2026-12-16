@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::util::cursor_pos_from_tty;
-use super::{Event, Size, TICK_RATE};
+use super::{Event, QueuedEvent, Size, TICK_RATE};
 
 static PANIC_HOOK_SET: Once = Once::new();
 
@@ -34,9 +34,9 @@ where
     /// Background task handle for event polling
     pub task: Option<JoinHandle<()>>,
     /// Receiver for TUI events
-    pub event_rx: Receiver<Event>,
+    pub event_rx: Receiver<QueuedEvent>,
     /// Sender for TUI events
-    pub event_tx: Sender<Event>,
+    pub event_tx: Sender<QueuedEvent>,
     /// Tick rate for updates (ticks per second)
     pub tick_rate: f64,
     /// Token for cancelling background tasks
@@ -279,36 +279,55 @@ where
                       match maybe_event {
                         Some(Ok(crossterm::event::Event::Key(key))) => {
                           if key.kind == KeyEventKind::Press {
-                            _ = event_tx_clone.try_send(Event::Key(key));
+                            _ = event_tx_clone.try_send(Event::Key(key).into());
                           }
                         }
                         Some(Ok(crossterm::event::Event::Paste(text))) => {
-                          _ = event_tx_clone.try_send(Event::Paste(text));
+                          _ = event_tx_clone.try_send(Event::Paste(text).into());
                         }
                         Some(Ok(crossterm::event::Event::Mouse(mouse))) => {
-                          _ = event_tx_clone.try_send(Event::Mouse(mouse));
+                          _ = event_tx_clone.try_send(Event::Mouse(mouse).into());
                         }
                         Some(Ok(crossterm::event::Event::Resize(cols, rows))) => {
-                          _ = event_tx_clone.try_send(Event::Resize(cols, rows));
-                          _ = event_tx_clone.try_send(Event::Render);
+                          _ = event_tx_clone.try_send(Event::Resize(cols, rows).into());
+                          _ = event_tx_clone.try_send(Event::Render.into());
                         }
                         Some(Err(e)) => {
-                          _ = event_tx_clone.try_send(Event::Error(e.to_string()));
+                          _ = event_tx_clone.try_send(Event::Error(e.to_string()).into());
                         }
                         None | Some(Ok(_)) => {},
                       }
                     },
                     _ = tick_delay => {
-                        _ = event_tx_clone.try_send(Event::Heartbeat);
+                        _ = event_tx_clone.try_send(Event::Heartbeat.into());
                     },
                 }
             }
         }));
     }
 
-    /// Gets the next event from the event queue
-    pub async fn next(&mut self) -> Option<Event> {
+    /// Queues a plain event or an event with dispatch requirements without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the channel is full or closed.
+    pub fn queue_event(&self, event: impl Into<QueuedEvent>) -> Result<()> {
+        self.event_tx.try_send(event.into())?;
+        Ok(())
+    }
+
+    /// Gets the next event from the event queue.
+    pub async fn next(&mut self) -> Option<QueuedEvent> {
         self.event_rx.recv().await
+    }
+
+    /// Gets the next event without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the queue is empty or disconnected.
+    pub fn try_next(&mut self) -> Result<QueuedEvent, tokio::sync::mpsc::error::TryRecvError> {
+        self.event_rx.try_recv()
     }
 
     fn execute_enter(&mut self) -> Result<()> {

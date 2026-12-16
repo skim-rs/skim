@@ -149,6 +149,21 @@ fn filter_mode_prints_matches() {
 }
 
 #[test]
+fn filter_mode_prints_current_before_matches() {
+    for (input, args) in [
+        ("abc\\nxyz", "--filter abc --print-current"),
+        (
+            "disabled\\nabc",
+            "--filter '' --disable-pattern '^disabled$' --print-current",
+        ),
+    ] {
+        let (code, stdout, stderr) = run_sk(input, args);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(stdout, "abc\nabc\n");
+    }
+}
+
+#[test]
 fn filter_mode_no_match_exits_with_status_1() {
     let (code, stdout, stderr) = run_sk_argv("apple\nbanana\n", &["-f", "zzz"], &[]);
     assert_eq!(code, Some(1), "{stderr}");

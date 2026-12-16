@@ -294,13 +294,19 @@ fn reload_command_sees_the_state_before_the_list_is_cleared() {
     skim.app
         .handle_event(tui, &Event::Action(Action::Reload(Some(cmd))))
         .unwrap();
-    let cmd = loop {
-        if let Event::Reload(cmd) = tui.event_rx.try_recv().unwrap() {
-            break cmd;
+    let queued_reload = loop {
+        let event = tui.try_next().unwrap();
+        if matches!(event.data, Event::Reload(_)) {
+            break event;
         }
     };
     skim.app.input.value = "later".to_string();
-    skim.handle_reload(&cmd);
+    let direct_log = dir.path().join("direct-reload");
+    let direct_cmd = format!("printf '%s' \"$SKIM_QUERY\" > '{}'", direct_log.to_string_lossy());
+    skim.handle_queued_event(Event::Reload(direct_cmd).into()).unwrap();
+    wait_until(|| std::fs::read_to_string(&direct_log).is_ok_and(|text| !text.is_empty()));
+    assert_eq!(std::fs::read_to_string(&direct_log).unwrap(), "later");
+    skim.handle_queued_event(queued_reload).unwrap();
     wait_until(|| std::fs::read_to_string(&log).is_ok_and(|text| !text.is_empty()));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "alpha|alpha||reload");
 }
@@ -513,8 +519,8 @@ fn try_flush_render_emits_render_when_due() {
     // The render flag is cleared and a Render event is queued on the TUI.
     assert!(!skim.app.needs_render.load(Ordering::Relaxed));
     let mut saw_render = false;
-    while let Ok(ev) = skim.tui.as_mut().unwrap().event_rx.try_recv() {
-        if matches!(ev, Event::Render) {
+    while let Ok(ev) = skim.tui.as_mut().unwrap().try_next() {
+        if matches!(ev.data, Event::Render) {
             saw_render = true;
         }
     }

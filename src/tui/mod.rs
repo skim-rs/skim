@@ -7,7 +7,7 @@
 use std::num::ParseIntError;
 
 pub use app::App;
-pub use event::Event;
+pub use event::{Event, EventGuard, QueuedEvent};
 pub use preview::PreviewCallback;
 use thiserror::Error;
 pub use widget::SkimRender;

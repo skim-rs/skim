@@ -39,15 +39,35 @@
   - `ItemPoolGuard` is removed.
 - **`ItemList::append`** takes `(&pool, &mut Vec<MatchEntry>)`.
 - **`Event::RunExecute(cmd)`** → `Event::RunExecute(cmd, env, unset_env)`.
+- Forward received reloads to `Skim::handle_queued_event` rather than extracting the command and
+  calling `Skim::handle_reload`; the queued reload can carry an environment snapshot.
+- **`SKIM_KEY` / `FZF_KEY`** in execute, execute-silent, and reload commands now report the real key
+  that triggered the action when known, even if a later key was already received.
 - **`SkimWidget`** is private. `Header` and `ItemList` no longer have `from_options`, `render` or `_default`.
+- **`Action` and `Event`** have a new `ToggleZoom` variant. Add it to exhaustive matches.
+- **The TUI event channel** carries `QueuedEvent`. For a raw sender such as `Skim::event_sender()`,
+  use `sender.send(event.into())`. With a `Tui`, use `tui.queue_event(event)` for a non-blocking send.
+  Custom event loops can receive with `Tui::next` or `Tui::try_next` and pass the envelope to
+  `Skim::handle_queued_event` to preserve its dispatch requirements. Loops that use `App` without
+  `Skim` can use `App::handle_queued_event` for events other than reload. Inspect `queued.data` to
+  match on the event payload.
+- **`DisplayContext::default()`** has a width of 80 and one default matched style (before: a width of 0 and
+  no matched style).
+- **Allocator:** when skim runs, it sets the mimalloc purge delay of the process to 10 ms. Set
+  `MIMALLOC_PURGE_DELAY` to keep your own value.
 
 ### CLI
 
 - **Default build:** `--algo frizbee` and `--image` are removed from the default build. Build with
   `--features frizbee` and/or `--features image` to keep them.
 - **`sk-tmux`** is removed. Use `sk --tmux`.
-- **`--margin`, `--no-clear` and `--no-clear-start`** now do something (5.9 accepted them and ignored them).
+- **`--margin`, `--no-clear`, `--no-clear-start`, `--no-color`, `--phony`, `--literal`, `--scroll-off`, `--ghost`,
+  `--preview-label` and `--no-multi-line`** now do something (5.9 accepted them and ignored them).
   An invalid `--margin` value is now an error.
+- **`alt-z`** is bound to the new `toggle-zoom` action by default. Your own `--bind` for `alt-z` still has priority.
+- **`_SKIM_POPUP`** in the popup process is `tmux` or `zellij`, not `1`.
+- **`--normalize`:** a character that normalizes to nothing (such as a standalone combining mark) inside a match
+  is no longer highlighted.
 - **`--listen`** accepts only clients that run as the same user.
 - **Child commands** (`--preview`, `execute`, `reload`) now get `SKIM_*` and `FZF_*` state variables. Values
   inherited from an outer skim or fzf are removed. See ENVIRONMENT VARIABLES in `man sk`.

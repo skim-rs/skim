@@ -14,7 +14,7 @@ async fn main() -> eyre::Result<()> {
     while !skim.tick().await? {
         if skim.reader_done() && skim.matcher_stopped() {
             skim.event_sender()
-                .send(Event::Action(Action::Accept(Some(String::from("Done")))))
+                .send(Event::Action(Action::Accept(Some(String::from("Done")))).into())
                 .await?;
         }
     }

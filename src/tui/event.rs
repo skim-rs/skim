@@ -4,6 +4,54 @@ use crossterm::event::{KeyEvent, MouseEvent};
 
 pub use super::actions::{Action, ActionCallback, parse_action};
 
+pub(crate) type ChildEnv = (Vec<(String, String)>, Vec<String>);
+
+/// A condition checked immediately before dispatching a queued event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventGuard {
+    /// Drop the event if a newer result revision has replaced this one.
+    CurrentResult(usize),
+}
+
+/// An event and its dispatch requirements.
+#[derive(Clone, Debug)]
+pub struct QueuedEvent {
+    /// The event to dispatch.
+    pub data: Event,
+    /// A condition that must still hold when dispatch starts.
+    pub guard: Option<EventGuard>,
+    /// The real key that triggered this work, if known.
+    pub trigger_key: Option<KeyEvent>,
+    pub(crate) child_env: Option<ChildEnv>,
+}
+
+impl From<Event> for QueuedEvent {
+    fn from(data: Event) -> Self {
+        Self {
+            data,
+            guard: None,
+            trigger_key: None,
+            child_env: None,
+        }
+    }
+}
+
+impl QueuedEvent {
+    /// Require a condition at dispatch time.
+    #[must_use]
+    pub fn guarded_by(mut self, guard: EventGuard) -> Self {
+        self.guard = Some(guard);
+        self
+    }
+
+    /// Carry the originating key through to dispatch.
+    #[must_use]
+    pub fn with_trigger_key(mut self, key: Option<KeyEvent>) -> Self {
+        self.trigger_key = key;
+        self
+    }
+}
+
 /// Events that can occur during skim's execution
 #[derive(Clone, Debug)]
 pub enum Event {
