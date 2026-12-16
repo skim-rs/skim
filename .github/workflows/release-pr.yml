@@ -18,6 +18,9 @@ jobs:
   prepare:
     if: "${{ github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release: v') }}"
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       changelog: ${{ steps.changelog.outputs.content }}
@@ -33,7 +36,7 @@ jobs:
         name: Compute next version
         shell: bash
         run: |
-          version="$(git cliff --bumped-version)"
+          version="$(git cliff --offline --bumped-version)"
           version="${version#v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]
           if git rev-parse --verify --quiet "refs/tags/v$version"; then
@@ -41,6 +44,20 @@ jobs:
             exit 0
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: changelog
+        name: Render release changelog
+        if: steps.version.outputs.version != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git cliff -p CHANGELOG.md -t "v$VERSION" -u
+          delimiter="changelog-$(cat /proc/sys/kernel/random/uuid)"
+          {
+            echo "content<<$delimiter"
+            git cliff -u -t "v$VERSION" --strip all
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
       - name: Prepare release files
         if: steps.version.outputs.version != ''
         env:
@@ -52,23 +69,10 @@ jobs:
           SKIM_DEFAULT_OPTIONS='' cargo run -- --shell zsh > shell/completion.zsh
           SKIM_DEFAULT_OPTIONS='' cargo run -- --shell fish > shell/completion.fish
           SKIM_DEFAULT_OPTIONS='' cargo run -- --shell nushell > shell/completion.nu
-          git cliff -p CHANGELOG.md -t "v$VERSION" -u
           cargo generate-lockfile
           echo "$VERSION" > shell/version.txt
           git diff --binary -- CHANGELOG.md Cargo.lock Cargo.toml man shell > "$RUNNER_TEMP/release.patch"
           test -s "$RUNNER_TEMP/release.patch"
-      - id: changelog
-        name: Render release changelog
-        if: steps.version.outputs.version != ''
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          delimiter="changelog-$(cat /proc/sys/kernel/random/uuid)"
-          {
-            echo "content<<$delimiter"
-            git cliff -u -t "v$VERSION" --strip all
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.version.outputs.version != ''
         with:
