@@ -128,6 +128,43 @@ fn incremental_matches_report_the_full_count() {
 }
 
 #[test]
+fn incremental_pool_fast_path_reports_the_full_count() {
+    let mut app = App::default();
+    app.options.no_sort = true;
+    app.matcher = Matcher::from_options(&app.options);
+    for (batch, total) in [("a", 1), ("b", 2)] {
+        app.item_pool.append(vec![Arc::new(batch.to_string())]);
+        app.restart_matcher(false);
+        assert!(app.matcher_control.stopped());
+        let pending = app.item_list.take_processed().unwrap();
+        assert_eq!(pending.all.unwrap().len, total);
+        assert_eq!(app.matcher_control.total_matches(), total);
+        let env = app.child_env();
+        for name in ["SKIM_MATCH_COUNT", "FZF_MATCH_COUNT"] {
+            assert!(env.contains(&(name.to_string(), total.to_string())));
+        }
+    }
+}
+
+#[test]
+fn cancel_disarms_pending_match_events() {
+    let mut app = App::default();
+    app.options.no_sort = true;
+    app.matcher = Matcher::from_options(&app.options);
+    app.item_pool.append(vec![Arc::new("item".to_string())]);
+    app.restart_matcher(false);
+    app.reader_done = true;
+    assert!(app.matcher_control.stopped());
+    assert_eq!(app.matcher_control.total_matches(), 1);
+    assert!(app.result_pending);
+
+    act(&mut app, Action::Cancel);
+    assert!(!app.poll_completion_events().iter().any(|event| matches!(event,
+        Event::Key(key) if [SkimEvent::Result, SkimEvent::Zero, SkimEvent::One]
+            .iter().any(|event| *key == event.key_event()))));
+}
+
+#[test]
 fn add_char_updates_query_and_emits_events() {
     let mut app = App::default();
     let events = act(&mut app, Action::AddChar('x'));

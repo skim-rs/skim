@@ -1069,6 +1069,7 @@ impl App {
             }
             Cancel => {
                 self.matcher_control.kill();
+                self.result_pending = false;
                 self.preview.kill();
             }
             ClearScreen => {
@@ -1512,6 +1513,7 @@ impl App {
             // Query is too short, clear items and don't run matcher
             self.matcher_control.kill();
             self.matcher_control = MatcherControl::default();
+            self.result_pending = false;
             self.item_list.matcher_generation.fetch_add(1, Ordering::AcqRel);
             self.item_list
                 .processed_items
