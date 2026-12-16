@@ -144,7 +144,7 @@ module completions {
     --log-level: string       # Set the log level
     --log-file: string        # Pipe log output to a file
     --flags: string@"nu-complete sk flags" # Feature flags
-    --threads: string         # Number of matcher threads to use, 0 for all available threads (default: 2/3 of the available threads)
+    --threads: string         # Number of matcher threads to use, 0 for all threads the reader does not use (default: 2/3 of the available threads)
     --extended(-x)
     --hscroll-off: string
     --filepath-word

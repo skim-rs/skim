@@ -351,7 +351,8 @@ impl App {
         }
         if let Some(threads) = options.threads {
             matcher_threads = if threads == 0 {
-                *NUM_THREADS
+                // All threads the reader pool does not use.
+                NUM_THREADS.saturating_sub(reader_threads).max(1)
             } else {
                 usize::from(threads)
             };
