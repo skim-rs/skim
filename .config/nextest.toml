@@ -16,16 +16,17 @@ command = [
 ]
 
 # The end-to-end tests each spin up a full Zellij session (server + client +
-# PTY). Running many concurrently overwhelms the machine and makes the
-# timing-sensitive tests flaky, so serialize everything in this group while the
-# rest of the suite keeps running in parallel. (Under raw `cargo test`, pass
-# `--test-threads=1` for the e2e test binaries instead.)
+# PTY). Two at a time cuts the serial e2e wall time roughly in half while still
+# leaving headroom on a 4-core CI runner; more sessions make cold starts slow
+# enough to hit the render budget. The rest of the suite keeps running in
+# parallel. (Under raw `cargo test`, pass `--test-threads=2` for the e2e test
+# binaries instead.)
 [test-groups]
-e2e = { max-threads = 1 }
+e2e = { max-threads = 2 }
 
 [profile.default]
 fail-fast = false
-retries = 2
+retries = 0
 [[profile.default.overrides]]
 filter = 'binary(interactive) | binary(listen) | binary(listen_auth) | binary(popup) | binary(execute)'
 test-group = 'e2e'
@@ -33,7 +34,7 @@ test-group = 'e2e'
 path = "junit.xml"
 
 [profile.ci]
-retries = 9
+retries = 0
 [[profile.ci.overrides]]
 filter = 'binary(interactive) | binary(listen) | binary(listen_auth) | binary(popup) | binary(execute)'
 test-group = 'e2e'

@@ -1089,8 +1089,8 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, hide = true, help_heading = "Scripting"))]
     pub flags: Vec<FeatureFlag>,
 
-    /// Number of matcher threads to use (default: 2/3 of the available threads)
-    #[cfg_attr(feature = "cli", arg(long, help_heading = "Scripting", value_parser = clap::value_parser!(u16).range(1..)))]
+    /// Number of matcher threads to use, 0 for all threads the reader does not use (default: 2/3 of the available threads)
+    #[cfg_attr(feature = "cli", arg(long, help_heading = "Scripting"))]
     pub threads: Option<u16>,
 
     // FZF compatibility args

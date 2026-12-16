@@ -490,13 +490,9 @@ fn fzf_compatibility_flags() {
     assert!(parse("--multiline --no-multi-line").multiline.is_none());
     assert!(parse("--no-multi-line --multiline").multiline.is_some());
     assert_eq!(parse("--threads=3").threads, Some(3));
-    assert!(merge_args_err("--threads=0"));
+    assert_eq!(parse("--threads=0").threads, Some(0));
     assert_eq!(parse("--scroll-off=2").scroll_off, 2);
     assert_eq!(parse("--ghost=hint").ghost.as_deref(), Some("hint"));
     assert_eq!(parse("--preview-label=lbl").preview_label.as_deref(), Some("lbl"));
     assert_eq!(parse("--ellipsis=..").ellipsis, "..");
-}
-
-fn merge_args_err(args: &str) -> bool {
-    SkimOptions::merge_args_and_parse("sk".to_string(), None, Some(args), std::iter::empty(), None).is_err()
 }

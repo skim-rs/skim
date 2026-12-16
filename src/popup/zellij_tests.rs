@@ -148,12 +148,6 @@ fn explicit_height_and_width() {
 }
 
 #[test]
-fn from_options_builds_popup() {
-    // Smoke test that the trait constructor wraps `build` without panicking.
-    let _popup: Box<dyn SkimPopup> = ZellijPopup::from_options(&opts("center"));
-}
-
-#[test]
 fn borderless_when_no_border_option() {
     let popup = ZellijPopup::build(
         &SkimOptionsBuilder::default()

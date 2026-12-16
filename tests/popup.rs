@@ -21,12 +21,13 @@ fn setup_tmux_mock(tmux: &ZellijController) -> Result<String> {
     let mock_bin = Path::new(&path);
     let mut writer = File::create(mock_bin)?;
     let outfile = dir.path().join("tmux-mock-cmd");
+    // Write then rename: the tests poll for the file, and `>` creates it empty before printf writes.
     writer.write_fmt(format_args!(
         "#!/bin/sh
 
-printf '%s\\0' \"$@\" > {}
+printf '%s\\0' \"$@\" > {out}.part && mv {out}.part {out}
 ",
-        outfile.to_str().unwrap()
+        out = outfile.to_str().unwrap()
     ))?;
     std::fs::set_permissions(mock_bin, Permissions::from_mode(0o777))?;
     // These tests exercise skim's *tmux* popup backend, but the harness runs

@@ -34,7 +34,7 @@ use std::io::{ErrorKind, Read, Result, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,11 @@ use crate::common::{SKIM_ENV_REMOVES, SKIM_SHELL_ENV_CLEAR, sk_sh};
 ///   `default_shell "bash"` would leave the pane with no shell and nothing to
 ///   render. Backslashes are forward-slashed so the path survives KDL's string
 ///   escaping on Windows.
-fn zellij_config() -> String {
+/// - a single-pane layout (`skim.kdl` in `layout_dir`): the default one loads the
+///   tab-bar and status-bar WASM plugins in every new server. Loading them is the
+///   slow part of a session start and the step that wedged concurrent servers on
+///   Windows. `default_layout` takes a layout name: Zellij ignores a file path there.
+fn zellij_config(layout_dir: &Path) -> String {
     let shell = which("bash")
         .ok()
         .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
@@ -76,7 +80,10 @@ mouse_mode false
 session_serialization false
 support_kitty_keyboard_protocol false
 default_shell "{shell}"
-"#
+layout_dir "{layout_dir}"
+default_layout "skim"
+"#,
+        layout_dir = layout_dir.to_string_lossy().replace('\\', "/")
     )
 }
 
@@ -90,12 +97,13 @@ default_shell "{shell}"
 /// for the session name — Zellij then rejects *every* session with "session name
 /// must be less than 0 characters" (zellij-org/zellij#4211) and the client exits
 /// before it attaches. Forcing a short base (`/tmp`) keeps the whole path well
-/// under the cap on Linux and macOS alike.
+/// under the cap on Linux and macOS alike. The PID keeps parallel test binaries
+/// and stale directories from different users from colliding.
 fn zellij_socket_dir() -> Result<std::path::PathBuf> {
     #[cfg(unix)]
-    let dir = std::path::PathBuf::from("/tmp/skim-zj");
+    let dir = std::path::PathBuf::from(format!("/tmp/skim-zj-{}", std::process::id()));
     #[cfg(not(unix))]
-    let dir = std::env::temp_dir().join("skim-zj");
+    let dir = std::env::temp_dir().join(format!("skim-zj-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -142,12 +150,22 @@ const ZELLIJ_CMD_TIMEOUT: Duration = Duration::from_secs(8);
 /// session) fails in seconds rather than minutes.
 const WAIT_BUDGET: Duration = Duration::from_secs(20);
 
-/// Budget for the pane's *first* render (see [`ZellijController::wait_ready`]).
-/// Larger than [`WAIT_BUDGET`]: on a cold macOS/Windows runner the Zellij server
-/// extracts its bundled plugin assets and starts a shell on first use, which can
-/// take considerably longer than a warm session's steady-state calls. Bounded so
-/// a genuinely dead session still fails within a minute rather than hanging.
-const FIRST_RENDER_BUDGET: Duration = Duration::from_secs(60);
+/// Budget for each startup phase of a session (see
+/// [`ZellijController::wait_ready`]), one entry per spawn attempt.
+///
+/// A healthy session renders in well under a second, but Zellij's startup
+/// handshake sometimes wedges a session that will never render (seen on the
+/// Linux CI runners as tests that pass after exactly one full budget). The
+/// first attempts therefore give up quickly and respawn. The later attempts keep
+/// the long budget: on a cold macOS/Windows runner the Zellij server extracts
+/// its bundled plugin assets and starts a shell on first use, which can take
+/// far longer than a warm session.
+const SPAWN_BUDGETS: [Duration; 4] = [
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+];
 
 /// Cap on how many bytes of the Zellij client's PTY output we retain for
 /// diagnostics (the tail is the most useful part — recent errors, the shell
@@ -161,16 +179,13 @@ const CLIENT_OUTPUT_CAP: usize = 64 * 1024;
 const DSR_CPR_REQUEST: &[u8] = b"\x1b[6n";
 
 /// Our reply to [`DSR_CPR_REQUEST`]: a Cursor Position Report placing the cursor
-/// at the bottom-right of the 24x80 pane (`ESC [ 24 ; 80 R`), i.e. reporting a
-/// 24x80 terminal to the client's size probe.
-const CPR_REPLY: &[u8] = b"\x1b[24;80R";
+/// at the bottom-right of the 22x80 pane (`ESC [ 22 ; 80 R`), i.e. reporting a
+/// 22x80 terminal to the client's size probe.
+const CPR_REPLY: &[u8] = b"\x1b[22;80R";
 
-/// How many times to (re)spawn the Zellij session before giving up. Zellij's
-/// client/server handshake is occasionally racy at startup — the client dies
-/// with "Received empty unknown from server" and the session never renders. This
-/// is rare on Linux but frequent on the cold macOS/Windows runners, so a fresh
-/// session is spawned instead of failing the test outright.
-const SESSION_SPAWN_ATTEMPTS: usize = 4;
+/// Bracketed-paste enable (`ESC [ ? 2004 h`). The Zellij client prints it right
+/// after its IPC handshake with the server is complete.
+const CLIENT_CONNECTED: &[u8] = b"\x1b[?2004h";
 
 /// Poll `pred` until it succeeds or [`WAIT_BUDGET`] elapses. On timeout the most
 /// recent error returned by `pred` is surfaced, so a persistent failure keeps its
@@ -189,7 +204,7 @@ where
                 }
             }
         }
-        sleep(Duration::from_millis(10));
+        sleep(Duration::from_millis(5));
     }
 }
 
@@ -228,7 +243,7 @@ fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<(Vec<u8>, 
                 let _ = child.wait();
                 break None;
             }
-            Ok(None) => sleep(Duration::from_millis(20)),
+            Ok(None) => sleep(Duration::from_millis(5)),
             Err(e) => {
                 // Can't poll the child; don't leave it or the reader threads dangling.
                 let _ = child.kill();
@@ -353,8 +368,9 @@ fn io_err<E: std::fmt::Display>(e: E) -> std::io::Error {
 }
 
 impl ZellijController {
-    fn zellij_bin() -> std::path::PathBuf {
-        which("zellij").expect("Please install zellij (>= 0.44) to $PATH")
+    fn zellij_bin() -> &'static Path {
+        static BIN: OnceLock<std::path::PathBuf> = OnceLock::new();
+        BIN.get_or_init(|| which("zellij").expect("Please install zellij (>= 0.44) to $PATH"))
     }
 
     /// Run `zellij <args>` with no session targeting and return stdout lines.
@@ -399,7 +415,7 @@ impl ZellijController {
     /// clean, deterministic prompt. The session is torn down on drop.
     ///
     /// Zellij's startup handshake is occasionally racy (see
-    /// [`SESSION_SPAWN_ATTEMPTS`]); a session that dies before it renders is torn
+    /// [`SPAWN_BUDGETS`]); a session that dies before it renders is torn
     /// down and a fresh one is spawned, up to that many attempts.
     pub fn new_named(name: &str) -> Result<Self> {
         // Keep session names short: Zellij caps them (~36 chars) and they also
@@ -409,10 +425,17 @@ impl ZellijController {
         let sanitized: String = name.chars().filter(char::is_ascii_alphanumeric).take(10).collect();
 
         let mut last_err: Option<std::io::Error> = None;
-        for _ in 0..SESSION_SPAWN_ATTEMPTS {
-            match Self::spawn_once(&sanitized) {
+        // Zellij's client/server handshake is occasionally racy at startup: the
+        // client dies ("Received empty unknown from server") or the session never
+        // renders. Spawn a fresh session instead of failing the test outright.
+        for (attempt, budget) in SPAWN_BUDGETS.into_iter().enumerate() {
+            match Self::spawn_once(&sanitized, budget) {
                 Ok(controller) => return Ok(controller),
-                Err(e) => last_err = Some(e),
+                Err(e) => {
+                    // Shown with the test output if the test fails later.
+                    println!("zellij spawn attempt {} failed: {e}", attempt + 1);
+                    last_err = Some(e);
+                }
             }
             // The failed attempt's controller has been dropped here, tearing the
             // dead session down before the next attempt spawns a fresh one.
@@ -424,7 +447,7 @@ impl ZellijController {
     /// Returns the wired-up controller on success; on failure the transient
     /// controller is dropped (cleaning up the session) and the error is returned
     /// so [`new_named`](Self::new_named) can retry with a fresh session.
-    fn spawn_once(sanitized: &str) -> Result<Self> {
+    fn spawn_once(sanitized: &str, budget: Duration) -> Result<Self> {
         let suffix: String = rand::rng().sample_iter(&Alphanumeric).take(6).map(char::from).collect();
         // Kept short on purpose — see `new_named` and `zellij_socket_dir`.
         let session = if sanitized.is_empty() {
@@ -435,12 +458,13 @@ impl ZellijController {
 
         let tempdir = tempdir()?;
         let config = tempdir.path().join("zellij.kdl");
-        std::fs::write(&config, zellij_config())?;
+        std::fs::write(tempdir.path().join("skim.kdl"), "layout {\n    pane\n}\n")?;
+        std::fs::write(&config, zellij_config(tempdir.path()))?;
 
         let pty = native_pty_system();
         let pair = pty
             .openpty(PtySize {
-                rows: 24,
+                rows: Self::ROWS,
                 cols: 80,
                 pixel_width: 0,
                 pixel_height: 0,
@@ -527,7 +551,7 @@ impl ZellijController {
             client_output,
             client_exited,
         };
-        controller.wait_ready()?;
+        controller.wait_ready(budget)?;
         Ok(controller)
     }
 
@@ -544,7 +568,8 @@ impl ZellijController {
     /// Bytes we want the pane sized to for the tests (mirrors the initial
     /// `openpty`). A screen dump reflects the *pane* geometry, which the Zellij
     /// server derives from the attached client's terminal size.
-    const ROWS: u16 = 24;
+    // 22 rows: the pane size the tests were written for, when two 1-row plugin bars shared a 24-row client.
+    const ROWS: u16 = 22;
     const COLS: u16 = 80;
 
     /// Ask the client PTY to report `cols`×[`ROWS`]. Resizing (even to the same
@@ -574,15 +599,25 @@ impl ZellijController {
 
     /// Block until the session server and pane are up and a clean, deterministic
     /// shell prompt is showing.
-    fn wait_ready(&self) -> Result<()> {
+    fn wait_ready(&self, budget: Duration) -> Result<()> {
         // Session server + pane are up once a screen dump comes back non-empty.
-        // Give this its own (longer) budget for cold-start runners, and on each
+        // `budget` grows per spawn attempt (see `SPAWN_BUDGETS`). On each
         // empty poll nudge the client's terminal size so the server always has a
         // non-zero pane geometry to render into.
-        let deadline = Instant::now() + FIRST_RENDER_BUDGET;
+        let deadline = Instant::now() + budget;
         let mut wide = false;
+        let mut connected = false;
         loop {
-            if let Ok(dump) = self.action(&["dump-screen"])
+            // On Windows the server pairs the Nth connection on its command pipe with the Nth on its
+            // reply pipe. A `zellij action` that connects during the attach client's handshake can
+            // swap their reply pipes and kill the client, so wait for the handshake to end first.
+            connected = connected
+                || self
+                    .client_output
+                    .lock()
+                    .is_ok_and(|out| out.windows(CLIENT_CONNECTED.len()).any(|w| w == CLIENT_CONNECTED));
+            if connected
+                && let Ok(dump) = self.action(&["dump-screen"])
                 && !dump.trim().is_empty()
             {
                 break;
@@ -602,7 +637,7 @@ impl ZellijController {
                     ErrorKind::WouldBlock,
                     format!(
                         "pane not rendered within {:?}. zellij client output tail:\n{}",
-                        FIRST_RENDER_BUDGET,
+                        budget,
                         self.client_output_tail()
                     ),
                 ));
@@ -610,6 +645,7 @@ impl ZellijController {
             // Toggle the width so every poll delivers a fresh resize event.
             self.resize_client(if wide { Self::COLS + 1 } else { Self::COLS });
             wide = !wide;
+            // Keep this slow: resizing faster can stop the server from settling on a geometry.
             sleep(Duration::from_millis(100));
         }
         // Settle on the canonical size before the tests read the pane.
@@ -618,7 +654,8 @@ impl ZellijController {
         // Install a deterministic prompt and clear the screen. The keys are
         // buffered by the pane PTY even if bash is still starting up. Re-send on
         // each retry in case the very first keystrokes raced shell startup.
-        let deadline = Instant::now() + FIRST_RENDER_BUDGET;
+        // Own deadline: a slow cold start can use most of the render budget.
+        let deadline = Instant::now() + budget;
         let mut last_send: Option<Instant> = None;
         loop {
             // Each copy echoes PROMPT_COMMAND again: re-sending faster than a slow shell (x64 zellij
@@ -629,7 +666,11 @@ impl ZellijController {
                 )?;
                 last_send = Some(Instant::now());
             }
-            let lines = self.capture()?;
+            // One dump per poll, not `capture()`: its own `wait` would overrun `deadline`.
+            let lines = self
+                .action(&["dump-screen"])
+                .map(|d| Self::to_lines(&d))
+                .unwrap_or_default();
             if lines.first().is_some_and(|l| l.starts_with(PROMPT.trim_end()))
                 && !lines.iter().any(|l| l.contains("PROMPT_COMMAND"))
             {
@@ -649,12 +690,12 @@ impl ZellijController {
                     ErrorKind::WouldBlock,
                     format!(
                         "shell prompt did not come up within {:?}. zellij client output tail:\n{}",
-                        FIRST_RENDER_BUDGET,
+                        budget,
                         self.client_output_tail()
                     ),
                 ));
             }
-            sleep(Duration::from_millis(50));
+            sleep(Duration::from_millis(20));
         }
     }
 
@@ -662,13 +703,17 @@ impl ZellijController {
     /// terminal bytes a real terminal would deliver.
     pub fn send_keys(&self, keys: &[Keys]) -> std::io::Result<()> {
         print!("typing `");
+        let mut bytes = Vec::new();
         for key in keys {
-            let mut bytes = Vec::new();
             key.encode(&mut bytes);
-            self.write_bytes(&bytes)?;
             print!("{key}");
         }
         println!("`");
+        // One `action write` per call instead of one per key: same byte stream,
+        // far fewer zellij CLI spawns.
+        if !bytes.is_empty() {
+            self.write_bytes(&bytes)?;
+        }
         Ok(())
     }
 
@@ -707,20 +752,41 @@ impl ZellijController {
     where
         F: Fn(&[String]) -> bool,
     {
-        match wait(|| {
-            let lines = self.capture()?;
+        // Poll the screen directly instead of going through `capture()`, whose
+        // own `wait` would nest two 20s budgets and re-dump the screen on timeout.
+        let last_lines = std::cell::RefCell::new(Vec::new());
+        let last_error = std::cell::RefCell::new(None);
+        wait(|| {
+            let dump = match self.action(&["dump-screen"]) {
+                Ok(dump) => dump,
+                Err(e) => {
+                    *last_error.borrow_mut() = Some(e.to_string());
+                    return Err(std::io::Error::other("failed to read screen"));
+                }
+            };
+            let lines = Self::to_lines(&dump);
             if pred(&lines) {
-                return Ok(true);
+                Ok(())
+            } else {
+                *last_lines.borrow_mut() = lines;
+                Err(std::io::Error::other("pred not matched"))
             }
-            Err(std::io::Error::other("pred not matched"))
-        }) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(std::io::Error::other(self.capture()?.join("\n"))),
-            _ => Err(std::io::Error::new(
+        })
+        .map_err(|err| {
+            let lines = last_lines.into_inner();
+            let detail = if lines.is_empty() {
+                last_error.into_inner().unwrap_or_else(|| err.to_string())
+            } else {
+                lines.join("\n")
+            };
+            // The dump shows only the focused pane: the layout tells which panes (e.g. a floating popup) exist.
+            let layout = self.action(&["dump-layout"]).unwrap_or_default();
+            let layout = layout.split("new_tab_template").next().unwrap_or_default();
+            std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                self.capture()?.join("\n"),
-            )),
-        }
+                format!("{detail}\n--- zellij layout ---\n{layout}"),
+            )
+        })
     }
 
     /// Capture skim output without ANSI sequences

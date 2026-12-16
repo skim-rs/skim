@@ -48,7 +48,7 @@ insta_test!(keys_interactive_ctrl_b, @interactive, &["-i", "--cmd", "true", "--c
     @ctrl 'a';
     @char '|';
     @snap;
-    @ctrl 'f';
+    @ctrl 'b';
     @char '|';
     @snap;
 });

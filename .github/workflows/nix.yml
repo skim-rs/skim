@@ -2,8 +2,16 @@ name: Nix
 
 on:
   workflow_dispatch:
-  # Build on PRs to spot sandbox/dependency issues early. PRs never push to the cache.
+  # Build on PRs only when they touch the Nix files; master and tags build every time.
+  # PRs never push to the cache. Not a required check, so a skipped run does not block merges.
   pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/package.nix
+      # The package builds from it: a new git dependency needs a hash in nix/package.nix.
+      - Cargo.lock
+      - .github/workflows/nix.yml
   push:
     branches:
       - master

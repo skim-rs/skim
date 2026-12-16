@@ -89,9 +89,12 @@ mod tests {
 
     #[test]
     fn smoke() {
-        let m = SpinLock::new(());
-        drop(m.lock());
-        drop(m.lock());
+        let m = SpinLock::new(1u32);
+        {
+            let mut guard = m.lock();
+            *guard += 1;
+        }
+        assert_eq!(*m.lock(), 2);
     }
 
     #[test]

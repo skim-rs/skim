@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   nextest:
-    runs-on: ${{matrix.runner}}
+    runs-on: ${{ matrix.native-runner }}
     # Cap the wall-clock so a harness regression that makes the Zellij pane never
     # render (each `wait_ready` then burning its full budget) fails the leg in
     # minutes instead of letting a serialized e2e run drag on for hours.
@@ -27,21 +27,33 @@ jobs:
       # Report every OS independently: a failure on one (e.g. Windows) must not
       # cancel the others, so we still get a clear signal from Linux and macOS.
       fail-fast: false
+      # `native-runner` runs the tests on the real OS. `lint-runner` runs clippy:
+      # hosted macOS runners are short of capacity (jobs that wait 15 min for one are
+      # cancelled, github.com/orgs/community/discussions/211885), and linting needs no
+      # Mac, so the macOS legs cross-check `lint-target` from Linux.
       matrix: &matrix
         build: [linux, linux-arm, macos, macos-intel, windows, windows-arm]
         include:
           - build: linux
-            runner: ubuntu-latest
+            native-runner: ubuntu-latest
+            lint-runner: ubuntu-latest
           - build: linux-arm
-            runner: ubuntu-24.04-arm
+            native-runner: ubuntu-24.04-arm
+            lint-runner: ubuntu-24.04-arm
           - build: macos
-            runner: macos-latest
+            native-runner: macos-latest
+            lint-runner: ubuntu-latest
+            lint-target: aarch64-apple-darwin
           - build: macos-intel
-            runner: macos-15-intel
+            native-runner: macos-15-intel
+            lint-runner: ubuntu-latest
+            lint-target: x86_64-apple-darwin
           - build: windows
-            runner: windows-latest
+            native-runner: windows-latest
+            lint-runner: windows-latest
           - build: windows-arm
-            runner: windows-11-arm
+            native-runner: windows-11-arm
+            lint-runner: windows-11-arm
     permissions:
       contents: read
     steps:
@@ -88,8 +100,6 @@ jobs:
       - &cache
         name: Setup cargo cache
         uses: Swatinem/rust-cache@v2
-      - name: Run doctests
-        run: cargo test --doc
       - name: Run tests
         shell: pwsh
         env:
@@ -106,14 +116,23 @@ jobs:
             $env:SKIM_TEST_OTHER_USER = $account
             $env:SKIM_TEST_OTHER_PASSWORD = $password
           }
-          # Do not use `--all-targets` to avoid running benches.
-          cargo nextest run --release --locked --profile ci --bins --lib --examples --tests
+          # Not `--all-targets` (would run benches) nor `--examples` (no tests; clippy checks they build).
+          cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests
+      - name: Show leftover test processes (Windows)
+        # Diagnoses Zellij sessions that stop rendering late in Windows runs: a dropped
+        # session may leave its pane's processes alive.
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: Get-Process | Where-Object Name -Match '^(sk|zellij|bash|conhost|OpenConsole)$' | Group-Object Name | Select-Object Count, Name, @{n='CPU'; e={[int]($_.Group | Measure-Object CPU -Sum).Sum}}
       - name: Run optional-feature tests (frizbee, image)
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
         # Only the suites with feature-gated snapshots: the default run above covers the rest.
-        run: cargo nextest run --release --locked --profile ci --features frizbee,image --lib --test matcher --test preview
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --features frizbee,image --lib --test matcher --test preview
+      - name: Run doctests
+        # After the default-feature run: reuses its `ci` profile build instead of a separate dev build.
+        run: cargo test --doc --locked --profile ci
       - name: Show snapshot diffs on failure
         if: failure()
         run: |
@@ -159,7 +178,7 @@ jobs:
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
-        run: cargo nextest run --release --locked --profile ci --target ${{ matrix.target }} --bins --lib --examples --tests
+        run: cargo nextest run --cargo-profile ci --locked --profile ci --target ${{ matrix.target }} --bins --lib --tests
 
   coverage:
     runs-on: ubuntu-latest
@@ -178,10 +197,10 @@ jobs:
       - name: "Run tests with coverage"
         # Do not use `--all-targets` to avoid running benches
         run: |
-          cargo +nightly llvm-cov nextest --locked --release --profile ci --branch --bins --lib --examples --tests --no-report
-          cargo +nightly llvm-cov report --release --cobertura --output-path coverage.xml
-          cargo +nightly llvm-cov report --release --html
-          echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --release | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
+          cargo +nightly llvm-cov nextest --locked --cargo-profile ci --profile ci --branch --bins --lib --tests --no-report
+          cargo +nightly llvm-cov report --profile ci --cobertura --output-path coverage.xml
+          cargo +nightly llvm-cov report --profile ci --html
+          echo "COVERAGE_PERCENT=$(cargo +nightly llvm-cov report --profile ci | tail -n1 | awk '{ print $13 }')" | tee --append "$GITHUB_ENV"
         env:
           LC_ALL: en_US.UTF-8
           TERM: xterm-256color
@@ -203,12 +222,38 @@ jobs:
           keep_files: true
 
   clippy:
-    runs-on: ${{matrix.runner}}
+    runs-on: ${{ matrix.lint-runner }}
+    permissions:
+      contents: read
     strategy:
       matrix: *matrix
     steps:
       - *checkout
       - *toolchain
+      - &cross-setup
+        name: Set up macOS cross-check
+        if: matrix.lint-target
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - &cross-env
+        name: Target macOS
+        if: matrix.lint-target
+        # mimalloc builds C code: Zig ships the macOS headers. cc-rs adds
+        # `--target=<arch>-apple-macosx`, which `zig cc` rejects, so drop its default flags.
+        run: |
+          rustup target add "$TARGET"
+          arch="${TARGET%%-*}"
+          var="${TARGET//-/_}"
+          {
+            echo "CARGO_BUILD_TARGET=$TARGET"
+            echo "CRATE_CC_NO_DEFAULTS=1"
+            echo "CC_$var=zig cc -target $arch-macos"
+            echo "AR_$var=zig ar"
+          } >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.lint-target }}
+      # After the cross env: rust-cache keys on CARGO_*/CC_* vars, so each target gets its own cache.
       - *cache
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -223,12 +268,16 @@ jobs:
           cargo fmt --all -- --check
 
   clippy-no-default-features:
-    runs-on: ${{matrix.runner}}
+    runs-on: ${{ matrix.lint-runner }}
+    permissions:
+      contents: read
     strategy:
       matrix: *matrix
     steps:
       - *checkout
       - *toolchain
+      - *cross-setup
+      - *cross-env
       - *cache
       - name: Run clippy with specific features
         run: |
@@ -244,8 +293,9 @@ jobs:
     steps:
       - *checkout
       - *toolchain
+      - *cache
       - name: MSRV Verify
-        run: cargo +1.91.0 build --release --locked --all-targets
+        run: cargo +1.91.0 build --profile ci --locked --all-targets
 
   # Single aggregate status check for branch protection / repository rulesets,
   # so they don't need to enumerate every matrix leg by name individually.

@@ -114,7 +114,7 @@ show-score\:"Display the item'\''s match score before its value in the item list
 show-index\:"Display the item'\''s index before its value in the item list"
 single-reader\:"Limit the reader thread pool to a single thread"
 single-matcher\:"Limit the matcher thread pool to a single thread"))' \
-'--threads=[Number of matcher threads to use (default\: 2/3 of the available threads)]:THREADS:_default' \
+'--threads=[Number of matcher threads to use, 0 for all threads the reader does not use (default\: 2/3 of the available threads)]:THREADS:_default' \
 '--hscroll-off=[]:HSCROLL_OFF:_default' \
 '--jump-labels=[]:JUMP_LABELS:_default' \
 '--tail=[]:TAIL:_default' \

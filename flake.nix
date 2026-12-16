@@ -6,7 +6,7 @@
     extra-trusted-public-keys = [ "skim.cachix.org-1:9IEr+Vug4/F2sY1uaXDuHOtqi+dUL1FJZeHTOsp8wkg=" ];
   };
 
-  inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
     inputs:

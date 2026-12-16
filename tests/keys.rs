@@ -59,7 +59,7 @@ insta_test!(keys_ctrl_b, [""], &["-q", "foo bar foo-bar"], {
     @ctrl 'a';
     @char '|';
     @snap;
-    @ctrl 'f';
+    @ctrl 'b';
     @char '|';
     @snap;
 });

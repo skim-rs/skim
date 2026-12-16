@@ -350,7 +350,12 @@ impl App {
             reader_threads = 1;
         }
         if let Some(threads) = options.threads {
-            matcher_threads = usize::from(threads);
+            matcher_threads = if threads == 0 {
+                // All threads the reader pool does not use.
+                NUM_THREADS.saturating_sub(reader_threads).max(1)
+            } else {
+                usize::from(threads)
+            };
         }
         if options.flags.contains(&crate::options::FeatureFlag::SingleMatcher) {
             matcher_threads = 1;
