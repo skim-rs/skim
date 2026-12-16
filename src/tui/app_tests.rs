@@ -2394,7 +2394,7 @@ fn from_options_zero_threads_uses_threads_the_reader_does_not_use() {
     let mut options = SkimOptions::default();
     options.threads = Some(0);
     let app = App::from_options(options, Arc::default(), String::new());
-    let free = (*NUM_THREADS - app.reader_pool.num_threads()).max(1);
+    let free = NUM_THREADS.saturating_sub(app.reader_pool.num_threads()).max(1);
     assert_eq!(app.matcher_pool.num_threads(), free);
 
     let mut options = SkimOptions::default();
@@ -2402,7 +2402,7 @@ fn from_options_zero_threads_uses_threads_the_reader_does_not_use() {
     options.flags = vec![crate::options::FeatureFlag::SingleReader];
     let app = App::from_options(options, Arc::default(), String::new());
     assert_eq!(app.reader_pool.num_threads(), 1);
-    assert_eq!(app.matcher_pool.num_threads(), (*NUM_THREADS - 1).max(1));
+    assert_eq!(app.matcher_pool.num_threads(), NUM_THREADS.saturating_sub(1).max(1));
 }
 
 #[test]
