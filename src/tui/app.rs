@@ -204,7 +204,9 @@ impl Widget for &mut App {
             && self.matcher_control.stopped()
             && self.item_pool.num_not_taken() == 0
             && self.matcher_control.total_matches() == 0
-            && !self.options.no_clear_if_empty
+            // `--no-clear-if-empty` keeps the old items only when the new command printed nothing,
+            // not when its items do not match the query.
+            && (!self.options.no_clear_if_empty || !self.item_pool.is_empty())
         {
             self.item_list.clear();
         }

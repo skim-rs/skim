@@ -158,6 +158,32 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
     }
 }
 
+/// A reload whose items all miss the query must not keep showing the old command's items.
+#[cfg(unix)]
+#[test]
+fn no_clear_if_empty_clears_when_reloaded_items_do_not_match() {
+    let mut options = SkimOptions::default();
+    options.no_clear_if_empty = true;
+    let mut skim = Skim::<TestBackend>::init(options.build(), None).unwrap();
+    skim.app.item_list.set_test_items(&skim.app.item_pool, &["foo"]);
+    skim.app.input.value = "foo".to_string();
+    let render = |skim: &mut Skim<TestBackend>| {
+        let area = ratatui::layout::Rect::new(0, 0, 40, 10);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(&mut skim.app, area, &mut buffer);
+    };
+    skim.handle_reload("printf 'zzz'");
+    wait_until(|| {
+        skim.check_reader();
+        skim.app.restart_matcher(false);
+        render(&mut skim);
+        skim.reader_done() && skim.matcher_stopped() && skim.app.item_pool.num_not_taken() == 0
+    });
+    render(&mut skim);
+    assert_eq!(skim.app.item_pool.len(), 1);
+    assert!(skim.app.item_list.is_empty());
+}
+
 #[test]
 fn accessors_expose_app_and_tui() {
     let mut skim = started_skim(&["alpha", "beta"]);
