@@ -343,6 +343,34 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
 
+  nix-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        shell: bash
+        run: |
+          # Compare the PR merge commit with its base parent. A new Cargo git dependency needs a Nix hash.
+          changed="$(git diff --name-only HEAD^1 HEAD -- flake.nix flake.lock nix/package.nix Cargo.lock .github/workflows/nix.yml .github/workflows/nix-build.yml)"
+          if [[ -n "$changed" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  nix:
+    needs: nix-changes
+    if: needs.nix-changes.outputs.changed == 'true'
+    uses: ./.github/workflows/nix-build.yml
+    permissions:
+      contents: read
+
   ci-success:
     name: CI Success
     if: always()
@@ -354,6 +382,8 @@ jobs:
       - rustfmt
       - clippy-no-default-features
       - msrv
+      - nix-changes
+      - nix
     runs-on: ubuntu-latest
     steps:
       - name: Check all required jobs succeeded

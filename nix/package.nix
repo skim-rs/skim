@@ -7,6 +7,7 @@ in
   lib,
   rustPlatform,
   installShellFiles,
+  bashInteractive,
   zellij,
   ncurses,
   hexdump,
@@ -51,6 +52,7 @@ rustPlatform.buildRustPackage {
   # The release profile (fat LTO, 1 codegen unit) makes each test binary very slow to link.
   checkType = "debug";
   nativeCheckInputs = [
+    bashInteractive # The shell tests use Readline widgets.
     zellij
     ncurses
     hexdump
