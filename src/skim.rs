@@ -14,6 +14,7 @@ use tokio::task::block_in_place;
 use crate::binds::SkimEvent;
 use crate::reader::{Reader, ReaderControl};
 use crate::tui::actions::Action;
+use crate::tui::event::ChildEnv;
 #[cfg(feature = "image")]
 use crate::tui::util::detect_image_picker;
 use crate::tui::{App, Event, QueuedEvent, Size, TICK_RATE, Tui};
@@ -251,7 +252,7 @@ where
         debug!("Starting reader with initial_cmd: {:?}", self.initial_cmd);
         // Give the initial command the same contract as a reload: it sees the
         // state skim starts with (`--query`, counts, geometry, …).
-        let (env, unset) = self.app.child_env_snapshot();
+        let (env, unset) = self.app.child_env_snapshot(None);
         self.start_reader(&self.initial_cmd.clone(), &env, &unset);
         self.app.restart_matcher(true);
         // If the TUI is already available (e.g. test harnesses that build the
@@ -283,15 +284,12 @@ where
     /// This encapsulates the reload logic from the main event loop so it can
     /// be reused by test harnesses without reimplementing it.
     pub fn handle_reload(&mut self, new_cmd: &str) {
+        let env = self.app.child_env_snapshot(None);
+        self.reload_with_env(new_cmd, env);
+    }
+
+    fn reload_with_env(&mut self, new_cmd: &str, (env, unset): ChildEnv) {
         debug!("reloading with cmd {new_cmd}");
-        // Export the state that triggered the reload (issue #1195) *before*
-        // clearing anything, so the command still sees the focused and
-        // selected items and the counts they imply.
-        let (env, unset) = self
-            .app
-            .pending_reload_env
-            .pop_front()
-            .unwrap_or_else(|| self.app.child_env_snapshot());
         // Kill the current reader
         if let Some(rc) = self.reader_control.as_mut() {
             rc.kill();
@@ -464,7 +462,10 @@ where
                 _ => self.final_event = event.data.clone(),
             }
             if let Event::Reload(cmd) = event.data {
-                self.handle_reload(&cmd);
+                let env = event
+                    .child_env
+                    .unwrap_or_else(|| self.app.child_env_snapshot(event.trigger_key));
+                self.reload_with_env(&cmd, env);
             } else {
                 self.app.handle_ready_event(tui, &event)?;
             }

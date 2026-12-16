@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,6 +20,7 @@ use crate::{ItemPreview, PreviewContext, Rank, SkimItem, SkimOptions, util};
 mod tests;
 
 use super::actions::Action;
+use super::event::ChildEnv;
 use super::header::Header;
 use super::item_list::ItemList;
 use super::{Event, EventGuard, QueuedEvent, Tui, input, preview};
@@ -49,9 +49,6 @@ const MATCHER_DEBOUNCE_MS: u128 = 200;
 /// and break every child command.
 const MAX_ENV_VALUE_BYTES: usize = 64 * 1024;
 
-/// The exported pairs plus the names to remove from the inherited environment
-/// (see [`App::child_env`] and [`App::child_env_unset`]).
-type ChildEnv = (Vec<(String, String)>, Vec<String>);
 const HIDE_GRACE_MS: u128 = 500;
 const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -72,8 +69,6 @@ pub struct App {
     pub(crate) last_action: Option<String>,
     /// Name of the last real key pressed, exported as `SKIM_KEY`/`FZF_KEY`.
     pub(crate) last_key: Option<String>,
-    /// Environment snapshots for reload events, captured before actions clear the selection.
-    pub(crate) pending_reload_env: VecDeque<ChildEnv>,
 
     /// Current cursor position (x, y)
     pub cursor_pos: (u16, u16),
@@ -284,7 +279,6 @@ impl Default for App {
             final_action: None,
             last_action: None,
             last_key: None,
-            pending_reload_env: VecDeque::new(),
             cursor_pos: (0, 0),
             term_area: Rect::default(),
             matcher: Matcher::builder(Rc::new(ExactOrFuzzyEngineFactory::builder().build()))
@@ -375,7 +369,6 @@ impl App {
             final_action: None,
             last_action: None,
             last_key: None,
-            pending_reload_env: VecDeque::new(),
             cursor_pos: (0, 0),
             term_area: Rect::default(),
             matcher: Matcher::from_options(&options),
@@ -483,9 +476,9 @@ impl App {
     ///
     /// Emits the `focus` event when the focused item actually changed, so a
     /// `focus:<action>` binding runs on cursor movement.
-    fn on_selection_changed(&mut self) -> Vec<Event> {
-        let mut events = vec![Event::RunPreview];
-        events.extend(self.take_focus_event());
+    fn on_selection_changed(&mut self) -> Vec<QueuedEvent> {
+        let mut events = vec![Event::RunPreview.into()];
+        events.extend(self.take_focus_event().map(QueuedEvent::from));
         events
     }
 
@@ -560,7 +553,6 @@ impl App {
 
     fn current_zero_or_one_event(&self) -> Option<SkimEvent> {
         if self.pending_matcher_restart
-            || !self.pending_reload_env.is_empty()
             || !self.reader_done
             || !self.matcher_control.stopped()
             || self.result_pending
@@ -596,18 +588,18 @@ impl App {
     {
         if let (Some(EventGuard::CurrentResult(_)), Event::Key(key)) = (event.guard, &event.data) {
             // Do not queue actions that would outlive the result check.
-            for event in self.handle_key(key) {
-                if let Event::Action(action) = event {
-                    for effect in self.handle_action(&action)? {
-                        tui.queue_event(effect)?;
+            for action_event in self.handle_key(key) {
+                if let Event::Action(action) = action_event {
+                    for effect in self.handle_action(&action, event.trigger_key)? {
+                        tui.queue_event(effect.with_trigger_key(event.trigger_key))?;
                     }
                 } else {
-                    tui.queue_event(event)?;
+                    tui.queue_event(action_event)?;
                 }
             }
             tui.queue_event(Event::Render)
         } else {
-            self.handle_event(tui, &event.data)
+            self.dispatch_event(tui, &event.data, event.trigger_key)
         }
     }
 
@@ -620,11 +612,11 @@ impl App {
     }
 
     /// Call when query changes (e.g., `AddChar`, `BackwardDeleteChar`, etc.)
-    fn on_query_changed(&mut self) -> Vec<Event> {
+    fn on_query_changed(&mut self, trigger_key: Option<KeyEvent>) -> Vec<QueuedEvent> {
         // In interactive mode with --cmd, execute the command with {} substitution
         if self.options.interactive && self.options.cmd.is_some() {
             return match self.expand_shell_cmd(&self.cmd, true) {
-                Ok(cmd) => vec![self.reload_event(cmd)],
+                Ok(cmd) => vec![self.reload_event(cmd, trigger_key)],
                 Err(err) => {
                     log::warn!("Command expansion rejected: {err}");
                     vec![]
@@ -632,10 +624,7 @@ impl App {
             };
         }
         self.restart_matcher_debounced();
-        vec![
-            Event::Key(crate::binds::SkimEvent::Change.into()), // fire the `change` event binding
-            Event::RunPreview,
-        ]
+        vec![Event::Key(SkimEvent::Change.into()).into(), Event::RunPreview.into()]
     }
 
     fn update_spinner(&mut self) {
@@ -708,7 +697,7 @@ impl App {
             let quote_cmd = true;
             match preview {
                 ItemPreview::Command(cmd) => {
-                    let (env, unset) = self.child_env_snapshot();
+                    let (env, unset) = self.child_env_snapshot(None);
                     self.preview
                         .spawn(tui, &self.expand_shell_cmd(&cmd, quote_cmd)?, &env, &unset)?;
                 }
@@ -717,7 +706,7 @@ impl App {
                 }
                 ItemPreview::CommandWithPos(cmd, preview_position) => {
                     // Execute command and apply position after content is ready
-                    let (env, unset) = self.child_env_snapshot();
+                    let (env, unset) = self.child_env_snapshot(None);
                     self.preview
                         .spawn(tui, &self.expand_shell_cmd(&cmd, quote_cmd)?, &env, &unset)?;
 
@@ -759,7 +748,7 @@ impl App {
                     .preview
                     .content_with_position(&t.bytes().collect::<Vec<_>>(), preview_position)?,
                 ItemPreview::Global => {
-                    let (env, unset) = self.child_env_snapshot();
+                    let (env, unset) = self.child_env_snapshot(None);
                     self.preview
                         .spawn(tui, &self.expand_shell_cmd(preview_opt, quote_cmd)?, &env, &unset)?;
                 }
@@ -788,8 +777,20 @@ impl App {
     /// # Errors
     ///
     /// Returns an error if drawing, sending events, or spawning a preview fails.
-    #[allow(clippy::too_many_lines)]
     pub fn handle_event<B: Backend>(&mut self, tui: &mut Tui<B>, event: &Event) -> Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        self.dispatch_event(tui, event, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn dispatch_event<B: Backend>(
+        &mut self,
+        tui: &mut Tui<B>,
+        event: &Event,
+        trigger_key: Option<KeyEvent>,
+    ) -> Result<()>
     where
         B::Error: Send + Sync + 'static,
     {
@@ -899,16 +900,19 @@ impl App {
                 bail!(msg.to_owned());
             }
             Event::Action(act) => {
-                let events = self.handle_action(act)?;
-                for evt in events {
-                    tui.queue_event(evt)?;
+                for evt in self.handle_action(act, trigger_key)? {
+                    tui.queue_event(evt.with_trigger_key(trigger_key))?;
                 }
                 tui.queue_event(Event::Render)?;
             }
             Event::Key(key) => {
-                let events = self.handle_key(key);
-                for evt in events {
-                    tui.queue_event(evt)?;
+                let trigger_key = if SkimEvent::from_key_code(key.code).is_none() {
+                    Some(*key)
+                } else {
+                    trigger_key
+                };
+                for evt in self.handle_key(key) {
+                    tui.queue_event(QueuedEvent::from(evt).with_trigger_key(trigger_key))?;
                 }
             }
             Event::Paste(text) => {
@@ -917,7 +921,7 @@ impl App {
                 let cleaned: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
                 if !cleaned.is_empty() {
                     self.input.insert_str(&cleaned);
-                    let events = self.on_query_changed();
+                    let events = self.on_query_changed(trigger_key);
                     for evt in events {
                         tui.queue_event(evt)?;
                     }
@@ -1011,7 +1015,7 @@ impl App {
     /// Follow-ups use non-recursive (`noremap`) semantics: an action in the
     /// follow-up chain does not trigger its own follow-up binding. If the chain
     /// contains [`Action::Suppress`], the triggering action is skipped.
-    fn handle_action(&mut self, act: &Action) -> Result<Vec<Event>> {
+    fn handle_action(&mut self, act: &Action, trigger_key: Option<KeyEvent>) -> Result<Vec<QueuedEvent>> {
         let follow = self.options.action_binds.get(act.name()).cloned();
         let suppress_default = follow
             .as_ref()
@@ -1020,17 +1024,23 @@ impl App {
         let mut events = if suppress_default {
             Vec::new()
         } else {
-            self.dispatch_action(act)?
+            self.dispatch_action(act, trigger_key)?
         };
         if let Some(chain) = follow {
             for action in chain.iter().filter(|a| !matches!(a, Action::Suppress)) {
-                events.extend(self.dispatch_action(action)?);
+                events.extend(self.dispatch_action(action, trigger_key)?);
             }
         }
         Ok(events)
     }
 
-    fn dispatch_conditional(&mut self, condition: bool, then: &str, otherwise: Option<&str>) -> Result<Vec<Event>> {
+    fn dispatch_conditional(
+        &mut self,
+        condition: bool,
+        then: &str,
+        otherwise: Option<&str>,
+        trigger_key: Option<KeyEvent>,
+    ) -> Result<Vec<QueuedEvent>> {
         let Some(chain) = condition.then_some(then).or(otherwise) else {
             return Ok(Vec::new());
         };
@@ -1047,13 +1057,13 @@ impl App {
         };
         let mut events = Vec::new();
         for action in actions {
-            events.extend(self.dispatch_action(&action)?);
+            events.extend(self.dispatch_action(&action, trigger_key)?);
         }
         Ok(events)
     }
 
     #[allow(clippy::too_many_lines)]
-    fn dispatch_action(&mut self, act: &Action) -> Result<Vec<Event>> {
+    fn dispatch_action(&mut self, act: &Action, trigger_key: Option<KeyEvent>) -> Result<Vec<QueuedEvent>> {
         #[allow(clippy::enum_glob_use)]
         use Action::*;
         use ratatui::widgets::ListDirection::{BottomToTop, TopToBottom};
@@ -1069,7 +1079,7 @@ impl App {
             }
             AddChar(c) => {
                 self.input.insert(*c);
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             AppendAndSelect => {
                 let value = self.input.value.clone();
@@ -1095,7 +1105,7 @@ impl App {
             }
             BackwardDeleteChar => {
                 if self.input.delete(-1).is_some() {
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             BackwardDeleteCharEof => {
@@ -1104,13 +1114,13 @@ impl App {
                     return Ok(vec![]);
                 }
                 self.input.delete(-1);
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             BackwardKillWord => {
                 let deleted = self.input.delete_backward_word();
                 if !deleted.is_empty() {
                     self.yank(deleted);
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             BackwardWord => {
@@ -1134,11 +1144,11 @@ impl App {
                 self.preview.kill();
             }
             ClearScreen => {
-                return Ok(vec![Event::Clear]);
+                return Ok(vec![Event::Clear.into()]);
             }
             DeleteChar => {
                 if self.input.delete(0).is_some() {
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             DeleteCharEof => {
@@ -1146,7 +1156,7 @@ impl App {
                     self.should_quit = true;
                     return Ok(vec![]);
                 } else if self.input.delete(0).is_some() {
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             DeselectAll => {
@@ -1172,14 +1182,14 @@ impl App {
                 // the event loop, which runs it via `Event::RunExecute`.
                 let expanded_cmd = self.expand_shell_cmd(cmd, true)?;
                 debug!("execute: {expanded_cmd}");
-                let (env, unset) = self.child_env_snapshot();
-                return Ok(vec![Event::RunExecute(expanded_cmd, env, unset)]);
+                let (env, unset) = self.child_env_snapshot(trigger_key);
+                return Ok(vec![Event::RunExecute(expanded_cmd, env, unset).into()]);
             }
             ExecuteSilent(cmd) => {
                 let expanded_cmd = self.expand_shell_cmd(cmd, true)?;
                 debug!("execute-silent: {expanded_cmd}");
                 let mut command = crate::shell_cmd(&expanded_cmd);
-                let (env, unset) = self.child_env_snapshot();
+                let (env, unset) = self.child_env_snapshot(trigger_key);
                 super::util::apply_child_env(&mut command, &env, &unset);
                 command.stdout(Stdio::null()).stderr(Stdio::null());
                 let _ = command.spawn();
@@ -1196,13 +1206,13 @@ impl App {
                 self.input.move_cursor_forward_word();
             }
             IfQueryEmpty(then, otherwise) => {
-                return self.dispatch_conditional(self.input.is_empty(), then, otherwise.as_deref());
+                return self.dispatch_conditional(self.input.is_empty(), then, otherwise.as_deref(), trigger_key);
             }
             IfQueryNotEmpty(then, otherwise) => {
-                return self.dispatch_conditional(!self.input.is_empty(), then, otherwise.as_deref());
+                return self.dispatch_conditional(!self.input.is_empty(), then, otherwise.as_deref(), trigger_key);
             }
             IfNonMatched(then, otherwise) => {
-                return self.dispatch_conditional(self.item_list.is_empty(), then, otherwise.as_deref());
+                return self.dispatch_conditional(self.item_list.is_empty(), then, otherwise.as_deref(), trigger_key);
             }
             // `ignore` is a no-op. `suppress` is also a no-op on its own; its
             // suppression effect is applied in `handle_action` when it appears in
@@ -1212,12 +1222,12 @@ impl App {
                 let cursor = self.input.cursor_pos as usize;
                 let deleted = self.input.split_off(cursor);
                 self.yank(deleted);
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             KillWord => {
                 let deleted = self.input.delete_forward_word();
                 self.yank(deleted);
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             Last => {
                 // Jump to last item
@@ -1260,7 +1270,7 @@ impl App {
                     }
                 }
 
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             HalfPageDown(n) => {
                 let offset = i32::from(self.item_list.height) / 2;
@@ -1359,15 +1369,15 @@ impl App {
                     }
                 }
 
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
-            Redraw => return Ok(vec![Event::Clear]),
+            Redraw => return Ok(vec![Event::Clear.into()]),
             Reload(cmd) => {
                 let expanded_cmd = match cmd {
                     Some(cmd) => self.expand_shell_cmd(cmd, true)?,
                     None => self.cmd.clone(),
                 };
-                let event = self.reload_event(expanded_cmd);
+                let event = self.reload_event(expanded_cmd, trigger_key);
                 self.item_list.clear_selection();
                 return Ok(vec![event]);
             }
@@ -1375,11 +1385,11 @@ impl App {
                 // Refresh the command (reload in interactive mode)
                 if self.options.interactive {
                     let expanded_cmd = self.expand_shell_cmd(&self.cmd, true)?;
-                    return Ok(vec![self.reload_event(expanded_cmd)]);
+                    return Ok(vec![self.reload_event(expanded_cmd, trigger_key)]);
                 }
             }
             RefreshPreview => {
-                return Ok(vec![Event::RunPreview]);
+                return Ok(vec![Event::RunPreview.into()]);
             }
             RestartMatcher => {
                 self.restart_matcher(true);
@@ -1426,7 +1436,7 @@ impl App {
                 self.cmd.clone_from(cmd);
                 self.options.cmd = Some(cmd.clone());
                 let expanded_cmd = self.expand_shell_cmd(cmd, true)?;
-                let event = self.reload_event(expanded_cmd);
+                let event = self.reload_event(expanded_cmd, trigger_key);
                 self.item_list.clear_selection();
                 return Ok(vec![event]);
             }
@@ -1439,12 +1449,12 @@ impl App {
             }
             SetPreviewCmd(cmd) => {
                 self.options.preview = Some(cmd.to_owned());
-                return Ok(vec![Event::RunPreview]);
+                return Ok(vec![Event::RunPreview.into()]);
             }
             SetQuery(value) => {
                 self.input.value = self.expand_cmd(value, false);
                 self.input.move_to_end();
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             Toggle => {
                 self.item_list.toggle();
@@ -1484,7 +1494,7 @@ impl App {
                 self.preview.wrap = !self.preview.wrap;
                 self.needs_render();
             }
-            ToggleZoom => return Ok(vec![Event::ToggleZoom]),
+            ToggleZoom => return Ok(vec![Event::ToggleZoom.into()]),
             ToggleSort => {
                 self.options.no_sort = !self.options.no_sort;
                 self.item_list.no_sort = self.options.no_sort;
@@ -1508,12 +1518,12 @@ impl App {
             }
             UnixLineDiscard => {
                 if !self.input.delete_to_beginning().is_empty() {
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             UnixWordRubout => {
                 if !self.input.delete_backward_to_whitespace().is_empty() {
-                    return Ok(self.on_query_changed());
+                    return Ok(self.on_query_changed(trigger_key));
                 }
             }
             Up(n) => {
@@ -1526,10 +1536,13 @@ impl App {
             Yank => {
                 // Insert from yank register at cursor position
                 self.input.insert_str(&self.yank_register);
-                return Ok(self.on_query_changed());
+                return Ok(self.on_query_changed(trigger_key));
             }
             Custom(cb) => {
-                return cb.call(self).map_err(|e| eyre::eyre!("{}", e));
+                return cb
+                    .call(self)
+                    .map(|events| events.into_iter().map(QueuedEvent::from).collect())
+                    .map_err(|e| eyre::eyre!("{}", e));
             }
         }
         Ok(Vec::default())
@@ -1689,9 +1702,13 @@ impl App {
         )
     }
 
-    fn reload_event(&mut self, cmd: String) -> Event {
-        self.pending_reload_env.push_back(self.child_env_snapshot());
-        Event::Reload(cmd)
+    fn reload_event(&mut self, command: String, trigger_key: Option<KeyEvent>) -> QueuedEvent {
+        // A queued reload supersedes this result before it starts a new reader.
+        self.result_revision += 1;
+        self.result_pending = false;
+        let mut event = QueuedEvent::from(Event::Reload(command));
+        event.child_env = Some(self.child_env_snapshot(trigger_key));
+        event
     }
 
     /// Environment variables skim exports to its child processes (preview,
@@ -1710,6 +1727,10 @@ impl App {
     /// and a failure would break the child spawn.
     #[must_use]
     pub fn child_env(&self) -> Vec<(String, String)> {
+        self.child_env_for_key(None)
+    }
+
+    fn child_env_for_key(&self, trigger_key: Option<KeyEvent>) -> Vec<(String, String)> {
         // The list length, used to clamp `POS` the way fzf does.
         let item_count = self.item_list.len();
         let mut vars: Vec<(&str, String)> = vec![
@@ -1738,7 +1759,14 @@ impl App {
             ("PROMPT", self.input.prompt.clone()),
             ("POINTER", self.options.selector_icon.clone()),
             ("ACTION", self.last_action.clone().unwrap_or_default()),
-            ("KEY", self.last_key.clone().unwrap_or_default()),
+            (
+                "KEY",
+                trigger_key
+                    .as_ref()
+                    .map(crate::binds::key_name)
+                    .or_else(|| self.last_key.clone())
+                    .unwrap_or_default(),
+            ),
         ];
         if let Some(item) = self.item_list.selected() {
             vars.push(("CURRENT_ITEM", strip_ansi_text(&item.output())));
@@ -1802,12 +1830,12 @@ impl App {
     /// still see the enclosing process's `FZF_CURRENT_ITEM` and friends.
     #[must_use]
     pub fn child_env_unset(&self) -> Vec<String> {
-        self.child_env_snapshot().1
+        self.child_env_snapshot(None).1
     }
 
     /// Build exported values and omitted names from the same state snapshot.
-    pub(crate) fn child_env_snapshot(&self) -> ChildEnv {
-        let exported = self.child_env();
+    pub(crate) fn child_env_snapshot(&self, trigger_key: Option<KeyEvent>) -> ChildEnv {
+        let exported = self.child_env_for_key(trigger_key);
         let unset = Self::child_env_names()
             .into_iter()
             .filter(|name| !exported.iter().any(|(set, _)| set == name))
@@ -1901,7 +1929,7 @@ impl App {
     }
 
     /// Handle mouse events
-    fn handle_mouse(&mut self, mouse_event: MouseEvent) -> Result<Vec<Event>> {
+    fn handle_mouse(&mut self, mouse_event: MouseEvent) -> Result<Vec<QueuedEvent>> {
         let mouse_pos = ratatui::layout::Position {
             x: mouse_event.column,
             y: mouse_event.row,
@@ -1918,11 +1946,11 @@ impl App {
                     && preview_area.contains(mouse_pos)
                 {
                     // Scroll preview up
-                    return self.handle_action(&Action::PreviewUp(3));
+                    return self.handle_action(&Action::PreviewUp(3), None);
                 }
                 // Otherwise scroll item list up
                 self.needs_render();
-                return self.handle_action(&Action::Up(1));
+                return self.handle_action(&Action::Up(1), None);
             }
             MouseEventKind::ScrollDown => {
                 // Check if mouse is over preview area
@@ -1930,11 +1958,11 @@ impl App {
                     && preview_area.contains(mouse_pos)
                 {
                     // Scroll preview down
-                    return self.handle_action(&Action::PreviewDown(3));
+                    return self.handle_action(&Action::PreviewDown(3), None);
                 }
                 // Otherwise scroll item list down
                 self.needs_render();
-                return self.handle_action(&Action::Down(1));
+                return self.handle_action(&Action::Down(1), None);
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 let now = std::time::Instant::now();
@@ -1983,7 +2011,7 @@ impl App {
             self.on_selection_changed()
         };
         if double_click {
-            events.push(Event::Key(SkimEvent::DoubleClick.into()));
+            events.push(Event::Key(SkimEvent::DoubleClick.into()).into());
         }
         Ok(events)
     }

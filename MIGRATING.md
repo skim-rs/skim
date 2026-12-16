@@ -39,6 +39,10 @@
   - `ItemPoolGuard` is removed.
 - **`ItemList::append`** takes `(&pool, &mut Vec<MatchEntry>)`.
 - **`Event::RunExecute(cmd)`** → `Event::RunExecute(cmd, env, unset_env)`.
+- Forward received reloads to `Skim::handle_queued_event` rather than extracting the command and
+  calling `Skim::handle_reload`; the queued reload can carry an environment snapshot.
+- **`SKIM_KEY` / `FZF_KEY`** in execute, execute-silent, and reload commands now report the real key
+  that triggered the action when known, even if a later key was already received.
 - **`SkimWidget`** is private. `Header` and `ItemList` no longer have `from_options`, `render` or `_default`.
 - **`Action` and `Event`** have a new `ToggleZoom` variant. Add it to exhaustive matches.
 - **The TUI event channel** carries `QueuedEvent`. For a raw sender such as `Skim::event_sender()`,

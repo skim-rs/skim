@@ -35,7 +35,11 @@ fn app_with_items(items: &[&str]) -> App {
 
 /// Convenience: run an action and return the emitted events.
 fn act(app: &mut App, action: Action) -> Vec<Event> {
-    app.handle_action(&action).expect("handle_action failed")
+    app.handle_action(&action, None)
+        .expect("handle_action failed")
+        .into_iter()
+        .map(|event| event.data)
+        .collect()
 }
 
 #[test]
@@ -926,8 +930,10 @@ fn custom_action_runs_callback() {
     let _guard = rt.enter();
     let mut app = App::default();
     let cb = ActionCallback::new_sync(|_app: &mut App| Ok(vec![Event::Action(Action::Abort)]));
-    let events = rt.block_on(async { app.handle_action(&Action::Custom(cb)) }).unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::Action(Action::Abort))));
+    let events = rt
+        .block_on(async { app.handle_action(&Action::Custom(cb), None) })
+        .unwrap();
+    assert!(events.iter().any(|e| matches!(e.data, Event::Action(Action::Abort))));
 }
 
 #[test]
@@ -941,8 +947,10 @@ fn custom_action_runs_async_callback() {
     let mut app = App::default();
     // An async callback exercises the AsyncFnWrapper::call path.
     let cb = ActionCallback::new(|_app: &mut App| async move { Ok(vec![Event::Action(Action::Abort)]) });
-    let events = rt.block_on(async { app.handle_action(&Action::Custom(cb)) }).unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::Action(Action::Abort))));
+    let events = rt
+        .block_on(async { app.handle_action(&Action::Custom(cb), None) })
+        .unwrap();
+    assert!(events.iter().any(|e| matches!(e.data, Event::Action(Action::Abort))));
 }
 
 #[test]
@@ -1225,7 +1233,7 @@ fn child_env_exports_last_action_and_key() {
     assert_eq!(get(&app, "SKIM_KEY"), Some("b".to_string()));
     assert_eq!(get(&app, "FZF_KEY"), Some("b".to_string()));
 
-    app.handle_action(&Action::Down(1)).unwrap();
+    app.handle_action(&Action::Down(1), None).unwrap();
     assert_eq!(get(&app, "SKIM_ACTION"), Some("down".to_string()));
     assert_eq!(get(&app, "FZF_ACTION"), Some("down".to_string()));
 
@@ -1243,7 +1251,7 @@ fn follow_up_action_overwrites_last_action() {
     let options = options.build();
     let mut app = App::from_options(options, Arc::new(crate::theme::ColorTheme::default()), String::new());
 
-    app.handle_action(&Action::Up(1)).unwrap();
+    app.handle_action(&Action::Up(1), None).unwrap();
     assert_eq!(app.last_action.as_deref(), Some("ignore"));
 }
 
@@ -1253,10 +1261,16 @@ fn execute_captures_env_before_a_later_action_runs() {
     // must be taken while `execute` is still the running action.
     let mut app = app_with_items(&["a"]);
     app.input.value = "kept".to_string();
-    let events = app.handle_action(&Action::Execute("true".to_string())).unwrap();
+    let events = app.handle_action(&Action::Execute("true".to_string()), None).unwrap();
     act(&mut app, Action::SetQuery("later".to_string()));
 
-    let [Event::RunExecute(_, env, _)] = events.as_slice() else {
+    let [
+        QueuedEvent {
+            data: Event::RunExecute(_, env, _),
+            ..
+        },
+    ] = events.as_slice()
+    else {
         panic!("expected one RunExecute, got {events:?}");
     };
     let query = env
@@ -1411,7 +1425,7 @@ fn child_env_value_size_limit_counts_bytes_without_truncation() {
         let mut app = app_with_items(&[&value]);
         app.item_list.select_row(0);
         app.input.value.clone_from(&value);
-        let (env, unset) = app.child_env_snapshot();
+        let (env, unset) = app.child_env_snapshot(None);
         for prefix in ["SKIM", "FZF"] {
             for suffix in ["QUERY", "CURRENT_ITEM", "SELECTED_ITEMS"] {
                 let name = format!("{prefix}_{suffix}");
@@ -1447,15 +1461,21 @@ fn reload_actions_capture_selection_and_expand_before_clearing() {
         app.item_list.select_row(0);
         app.item_list.select_row(1);
         app.cmd = "echo default".to_string();
-        let events = act(&mut app, action.clone());
-        let [Event::Reload(cmd)] = events.as_slice() else {
-            panic!("expected reload, got {events:?}");
+        let events = app.handle_action(&action, None).unwrap();
+        let [
+            QueuedEvent {
+                data: Event::Reload(cmd),
+                child_env: Some((env, _)),
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("expected reload with an environment, got {events:?}");
         };
         if !matches!(action, Action::Reload(None)) {
             assert!(cmd.contains("alpha") && cmd.contains("beta"), "{cmd}");
         }
         assert!(app.item_list.selection.is_empty());
-        let (env, _) = app.pending_reload_env.pop_front().unwrap();
         for prefix in ["SKIM", "FZF"] {
             let get = |suffix| {
                 &env.iter()
@@ -1476,13 +1496,23 @@ fn queued_reloads_keep_the_query_at_dispatch() {
     app.options.interactive = true;
     app.options.cmd = Some("echo {}".to_string());
     app.cmd = "echo {}".to_string();
-    act(&mut app, Action::SetQuery("first".to_string()));
-    act(&mut app, Action::SetQuery("second".to_string()));
-    for expected in ["first", "second"] {
-        let (env, _) = app.pending_reload_env.pop_front().unwrap();
+    let first = app.handle_action(&Action::SetQuery("first".to_string()), None).unwrap();
+    let second = app
+        .handle_action(&Action::SetQuery("second".to_string()), None)
+        .unwrap();
+    for (events, expected) in [(second, "second"), (first, "first")] {
+        let [
+            QueuedEvent {
+                data: Event::Reload(_),
+                child_env: Some((env, _)),
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("expected a reload with an environment")
+        };
         assert_eq!(env.iter().find(|(key, _)| key == "SKIM_QUERY").unwrap().1, expected);
     }
-    assert!(app.pending_reload_env.is_empty());
 }
 
 #[test]
@@ -1930,6 +1960,34 @@ fn handle_key_only_queues_zero_or_one_for_the_current_count() {
 }
 
 #[test]
+fn queued_key_actions_keep_their_trigger_for_commands() {
+    for (bind, expected) in [
+        ("a:execute(true)", &["a"][..]),
+        ("change:execute(true)", &["a", "b"][..]),
+    ] {
+        let mut app = App::default();
+        let mut tui = test_tui();
+        act(&mut app, Action::Bind(bind.to_string()));
+        for c in ['a', 'b'] {
+            tui.queue_event(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)))
+                .unwrap();
+        }
+        let mut triggers = Vec::new();
+        while let Ok(event) = tui.try_next() {
+            if let Event::RunExecute(_, env, _) = event.data {
+                let key = |name| env.iter().find(|(k, _)| k == name).unwrap().1.clone();
+                assert_eq!(key("SKIM_KEY"), key("FZF_KEY"));
+                triggers.push(key("SKIM_KEY"));
+            } else if let Some(event) = app.ready_event(&tui, event).unwrap() {
+                app.handle_ready_event(&mut tui, &event).unwrap();
+            }
+        }
+        assert_eq!(app.last_key.as_deref(), Some("b"));
+        assert_eq!(triggers, expected);
+    }
+}
+
+#[test]
 fn deferred_result_guard_is_checked_after_requeue() {
     let mut app = App::default();
     let mut tui = test_tui();
@@ -1960,6 +2018,7 @@ fn deferred_result_guard_is_checked_after_requeue() {
 fn completion_bindings_respect_queued_input_and_new_result_batches() {
     for (queued, bind, expected_query, accept) in [
         (vec![], "one:accept", "", true),
+        (vec![], "result:reload(echo b),one:accept", "", false),
         (
             vec![Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))],
             "one:accept",
@@ -1995,11 +2054,16 @@ fn completion_bindings_respect_queued_input_and_new_result_batches() {
             tui.queue_event(event).unwrap();
         }
         app.handle_event(&mut tui, &Event::Heartbeat).unwrap();
+        let mut saw_reload = false;
         while let Ok(event) = tui.try_next() {
-            if let Some(event) = app.ready_event(&tui, event).unwrap() {
+            if matches!(event.data, Event::Reload(_)) {
+                // Only Skim owns the reader. Check that the request alone invalidates `one`.
+                saw_reload = true;
+            } else if let Some(event) = app.ready_event(&tui, event).unwrap() {
                 app.handle_ready_event(&mut tui, &event).unwrap();
             }
         }
+        assert_eq!(saw_reload, bind.contains(":reload("));
         assert_eq!(app.input.value, expected_query);
         assert_eq!(app.should_quit, accept);
     }
@@ -2288,7 +2352,7 @@ fn mouse_selection_change_requests_preview() -> Result<()> {
     let events = app.handle_mouse(mouse_down(inner.x, item_one_row))?;
 
     assert_eq!(app.item_list.current, 1);
-    assert!(events.iter().any(|event| matches!(event, Event::RunPreview)));
+    assert!(events.iter().any(|event| matches!(event.data, Event::RunPreview)));
     assert!(app.needs_render.load(Ordering::Relaxed));
     Ok(())
 }
@@ -2302,18 +2366,18 @@ fn double_click_keeps_first_click_and_emits_binding_event() -> Result<()> {
 
     let first = app.handle_mouse(mouse_down(inner.x, item_one_row))?;
     assert_eq!(app.item_list.current, 1);
-    assert!(first.iter().any(|event| matches!(event, Event::RunPreview)));
+    assert!(first.iter().any(|event| matches!(event.data, Event::RunPreview)));
     assert!(
         !first
             .iter()
-            .any(|event| matches!(event, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
+            .any(|event| matches!(&event.data, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
     );
 
     let second = app.handle_mouse(mouse_down(inner.x, item_one_row))?;
     assert!(
         second
             .iter()
-            .any(|event| matches!(event, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
+            .any(|event| matches!(&event.data, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
     );
 
     app.last_left_click = past_instant(std::time::Duration::from_millis(501));
@@ -2321,7 +2385,7 @@ fn double_click_keeps_first_click_and_emits_binding_event() -> Result<()> {
     assert!(
         !late
             .iter()
-            .any(|event| matches!(event, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
+            .any(|event| matches!(&event.data, Event::Key(key) if *key == SkimEvent::DoubleClick.key_event()))
     );
     Ok(())
 }
@@ -2338,7 +2402,7 @@ fn mouse_selection_same_item_only_requests_render() -> Result<()> {
     let events = app.handle_mouse(mouse_down(inner.x, current_row))?;
 
     assert_eq!(app.item_list.current, 0);
-    assert!(!events.iter().any(|event| matches!(event, Event::RunPreview)));
+    assert!(!events.iter().any(|event| matches!(event.data, Event::RunPreview)));
     assert!(app.needs_render.load(Ordering::Relaxed));
     Ok(())
 }

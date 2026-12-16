@@ -4,6 +4,8 @@ use crossterm::event::{KeyEvent, MouseEvent};
 
 pub use super::actions::{Action, ActionCallback, parse_action};
 
+pub(crate) type ChildEnv = (Vec<(String, String)>, Vec<String>);
+
 /// A condition checked immediately before dispatching a queued event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventGuard {
@@ -18,6 +20,9 @@ pub struct QueuedEvent {
     pub data: Event,
     /// A condition that must still hold when dispatch starts.
     pub guard: Option<EventGuard>,
+    /// The real key that triggered this work, if known.
+    pub trigger_key: Option<KeyEvent>,
+    pub(crate) child_env: Option<ChildEnv>,
     pub(super) defer: bool,
 }
 
@@ -26,6 +31,8 @@ impl From<Event> for QueuedEvent {
         Self {
             data,
             guard: None,
+            trigger_key: None,
+            child_env: None,
             defer: false,
         }
     }
@@ -36,6 +43,13 @@ impl QueuedEvent {
     #[must_use]
     pub fn guarded_by(mut self, guard: EventGuard) -> Self {
         self.guard = Some(guard);
+        self
+    }
+
+    /// Carry the originating key through to dispatch.
+    #[must_use]
+    pub fn with_trigger_key(mut self, key: Option<KeyEvent>) -> Self {
+        self.trigger_key = key;
         self
     }
 
