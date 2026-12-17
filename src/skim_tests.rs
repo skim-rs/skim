@@ -381,6 +381,22 @@ fn should_enter_is_false_for_select_1_single_match() {
 }
 
 #[test]
+fn automatic_exit_flags_work_together() {
+    for items in [&[][..], &["only"][..], &["first", "second"][..]] {
+        let options = crate::options::SkimOptionsBuilder::default()
+            .exit_0(true)
+            .select_1(true)
+            .build()
+            .unwrap();
+        let mut skim = started_skim_with(options, items);
+        assert_eq!(skim.should_enter(), items.len() == 2);
+        if items.len() < 2 {
+            assert_eq!(skim.output().selected_items.len(), items.len());
+        }
+    }
+}
+
+#[test]
 fn should_enter_is_true_for_select_1_with_matches_in_two_batches() {
     let mut options = SkimOptions::default();
     options.select_1 = true;
