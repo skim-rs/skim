@@ -408,6 +408,26 @@ fn should_enter_is_true_in_sync_mode_with_matches() {
 }
 
 #[test]
+fn sync_waits_for_pending_items_with_automatic_exit_flags() {
+    for (exit_0, select_1) in [(true, false), (false, true)] {
+        let options = crate::options::SkimOptionsBuilder::default()
+            .sync(true)
+            .exit_0(exit_0)
+            .select_1(select_1)
+            .build()
+            .unwrap();
+        let mut skim = started_skim_with(options, &["first", "second"]);
+        wait_until(|| skim.reader_control.as_ref().unwrap().is_done());
+        skim.app.restart_matcher(true);
+        wait_until(|| skim.matcher_stopped());
+        skim.app.item_pool.append(vec![Arc::new("last")]);
+
+        assert!(skim.should_enter());
+        assert_eq!(skim.app.matcher_control.total_matches(), 3);
+    }
+}
+
+#[test]
 fn should_enter_is_true_for_exit_0_with_matches() {
     let mut options = SkimOptions::default();
     options.exit_0 = true;

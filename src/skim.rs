@@ -604,7 +604,7 @@ where
             let matched = loop {
                 let stopped = app.matcher_control.stopped();
                 let matched = previous_matches + app.matcher_control.get_num_matched();
-                if matched >= min_items_before_enter {
+                if !app.options.sync && matched >= min_items_before_enter {
                     break matched;
                 }
                 if stopped {
