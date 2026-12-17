@@ -372,18 +372,18 @@ impl SkimItem for DefaultSkimItem {
             };
 
             // Extract all spans from the parsed text, keeping the line breaks (`\n`, `\r\n` or `\r`)
-            // between its lines, as found in the stripped text, so that char positions match the
-            // stripped text (e.g. with --read0)
-            let mut stripped = self.stripped_text().unwrap_or_default().chars();
+            // between its lines, so that char positions match the stripped text (e.g. with
+            // --read0). Like the parser, only a CR directly followed by LF in the raw text is CRLF.
+            let mut stripped = visible_chars(&self.text);
             let mut all_spans: Vec<Span> = Vec::new();
             for (i, line) in parsed_text.lines.into_iter().enumerate() {
                 if i > 0 {
                     let line_break = match stripped.next() {
-                        Some('\r') if stripped.clone().next() == Some('\n') => {
+                        Some(('\r', (byte, _))) if self.text.as_bytes().get(byte + 1) == Some(&b'\n') => {
                             stripped.next();
                             "\r\n"
                         }
-                        Some('\r') => "\r",
+                        Some(('\r', _)) => "\r",
                         _ => "\n",
                     };
                     all_spans.push(Span::raw(line_break));
