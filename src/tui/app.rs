@@ -489,15 +489,13 @@ impl App {
     /// updating the tracked item. Used by [`Self::on_selection_changed`].
     fn take_focus_event(&mut self) -> Option<Event> {
         let focused = self.item_list.selected();
-        let pooled = |m: &MatchedItem| {
-            m.downcast_item::<DefaultSkimItem>()
-                .is_some_and(DefaultSkimItem::is_pooled)
-        };
         let same = match (&self.last_focused, &focused) {
-            // Resolving the same packed line twice gives two different Arc handles.
-            (Some(a), Some(b)) if pooled(a) && pooled(b) => a == b,
-            // A reload can replace a custom item with one of equal text and index.
-            (Some(a), Some(b)) => Arc::ptr_eq(&a.item, &b.item),
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(&a.item, &b.item)
+                    || a.downcast_item::<DefaultSkimItem>()
+                        .zip(b.downcast_item::<DefaultSkimItem>())
+                        .is_some_and(|(a, b)| a.same_pooled_row(b))
+            }
             (a, b) => a.is_none() && b.is_none(),
         };
         if same {

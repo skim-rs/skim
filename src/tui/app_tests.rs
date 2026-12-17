@@ -2945,6 +2945,34 @@ fn run_preview_command_with_position_neg_and_percent() {
 }
 
 #[test]
+fn focus_event_tracks_packed_row_identity() {
+    let mut app = App::from_options(SkimOptions::default(), Arc::default(), String::new());
+    let batch = |text| crate::SkimItemBatch::plain(crate::helper::item::TextPage::from_lines([text].into_iter(), 1));
+    let show_results = |app: &mut App| {
+        app.restart_matcher(true);
+        app.item_list.apply_processed(app.item_list.take_processed().unwrap());
+    };
+    app.item_pool.append_batch(&batch("a"));
+    show_results(&mut app);
+    assert!(app.take_focus_event().is_some());
+    assert!(app.take_focus_event().is_none());
+
+    app.item_pool.append_batch(&batch("b"));
+    show_results(&mut app);
+    assert!(app.take_focus_event().is_none(), "appending must preserve row identity");
+
+    let old = app.item_pool.clear_pages();
+    app.item_list.detach_from_pool(&app.item_pool, old);
+    assert!(app.take_focus_event().is_none(), "the old row is still on display");
+    app.item_pool.append_batch(&batch("a"));
+    show_results(&mut app);
+    assert!(
+        app.take_focus_event().is_some(),
+        "a reload replaces the row even if its text is the same"
+    );
+}
+
+#[test]
 fn focus_event_tracks_custom_item_identity() {
     let mut app = app_with_items(&["a"]);
     assert!(app.take_focus_event().is_some());
