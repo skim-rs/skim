@@ -305,11 +305,13 @@ impl<'a> ItemRenderer<'a> {
         };
         if !self.wrap {
             let (shift, full_width, _, _) = if self.multiline.is_some() {
-                self.calc_hscroll(
-                    sub_line,
-                    match_start_char.saturating_sub(start),
-                    match_end_char.saturating_sub(start),
-                )
+                // Only the first sub-line scrolls to the match: the others scroll as unmatched lines.
+                let (match_start, match_end) = if start == 0 {
+                    (match_start_char, match_end_char)
+                } else {
+                    (0, 0)
+                };
+                self.calc_hscroll(sub_line, match_start, match_end)
             } else {
                 self.calc_line_hscroll(&line, sub_line, match_start_char, match_end_char)
             };

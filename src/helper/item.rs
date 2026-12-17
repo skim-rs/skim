@@ -371,8 +371,15 @@ impl SkimItem for DefaultSkimItem {
                 return context.to_line(Cow::Borrowed(&self.text));
             };
 
-            // Extract all spans from the parsed text (should be a single line)
-            let all_spans: Vec<Span> = parsed_text.lines.into_iter().flat_map(|line| line.spans).collect();
+            // Extract all spans from the parsed text, keeping the newlines between its lines so
+            // that char positions match the stripped text (e.g. with --read0)
+            let mut all_spans: Vec<Span> = Vec::new();
+            for (i, line) in parsed_text.lines.into_iter().enumerate() {
+                if i > 0 {
+                    all_spans.push(Span::raw("\n"));
+                }
+                all_spans.extend(line.spans);
+            }
 
             // When fields are hidden (--hide-nth), drop the hidden characters from the
             // parsed spans while preserving their ANSI styling, and remap the match

@@ -308,3 +308,14 @@ insta_test!(multiline_ansi_colors, @bytes b"\x1b[31mred\x1b[0m\\n\x1b[32mgreen\x
 insta_test!(multiline_match_highlight_second_line, ["first\\nsecond", "other"], &["--multiline", "-q", "cond"], {
     @snap_color;
 });
+
+// With --read0 the separator is a real newline; ANSI parsing must not shift the continuation
+// lines (regression: the first char of the second line was dropped).
+insta_test!(multiline_read0_ansi, @bytes b"\x1b[31mfirst\nsecond\x1b[0m\x00other\x00", &["--read0", "--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// A match on a continuation line must not stop the other lines from honouring --keep-right.
+insta_test!(multiline_keep_right_match_other_line, ["head|abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|target"], &["--multiline", "|", "--keep-right", "-q", "target"], {
+    @snap;
+});
