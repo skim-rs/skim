@@ -88,7 +88,7 @@ fn main() -> Result<()> {
 
     #[cfg(feature = "listen")]
     if let Some(remote) = opts.remote {
-        let mut stream = skim::ipc::connect(&remote)?;
+        let mut stream = skim::ipc_connect(&remote)?;
         let mut action_chain = String::new();
         loop {
             action_chain.clear();

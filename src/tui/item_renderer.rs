@@ -123,7 +123,7 @@ impl<'a> ItemRenderer<'a> {
         let mut skip_rows = if self.wrap { skip_subs } else { 0 };
         let skip_lines = if self.wrap { 0 } else { skip_subs };
         for (sub_idx, sub_text) in sub_lines.iter().enumerate().skip(skip_lines) {
-            let remaining = available_rows - rows_used - added;
+            let remaining = available_rows.saturating_sub(rows_used).saturating_sub(added);
             if remaining == 0 {
                 break;
             }
