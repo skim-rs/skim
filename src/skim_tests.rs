@@ -21,6 +21,18 @@ async fn listener_accepts_same_user() {
     drop(peer);
 }
 
+/// `sk --remote` refuses a listener that belongs to an other user.
+#[cfg(all(feature = "listen", unix))]
+#[test]
+fn remote_checks_listener_user() {
+    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let uid = nix::unistd::geteuid();
+    crate::ipc::check_listener_user(&client, uid).unwrap();
+    let other_uid = nix::unistd::Uid::from_raw(uid.as_raw() ^ 1);
+    let err = crate::ipc::check_listener_user(&client, other_uid).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
 /// `sk --remote` writes and closes before skim accepts: the peer check must still pass (macOS regression).
 #[cfg(all(feature = "listen", unix))]
 #[tokio::test]

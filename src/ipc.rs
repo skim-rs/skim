@@ -21,7 +21,8 @@ fn address(name: &str) -> String {
 ///
 /// # Errors
 ///
-/// Returns an error if no listener with this name accepts the connection.
+/// Returns an error if no listener with this name accepts the connection, or `PermissionDenied` if the listener
+/// belongs to an other user.
 pub fn connect(name: &str) -> io::Result<impl Write> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -30,11 +31,15 @@ pub fn connect(name: &str) -> io::Result<impl Write> {
         #[cfg(target_os = "linux")]
         use std::os::linux::net::SocketAddrExt as _;
         use std::os::unix::net::{SocketAddr, UnixStream};
-        UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)
+        let stream = UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)?;
+        check_listener_user(&stream, nix::unistd::geteuid())?;
+        Ok(stream)
     }
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     {
-        std::os::unix::net::UnixStream::connect(address(name))
+        let stream = std::os::unix::net::UnixStream::connect(address(name))?;
+        check_listener_user(&stream, nix::unistd::geteuid())?;
+        Ok(stream)
     }
     // shortcut: no retry on ERROR_PIPE_BUSY, add a WaitNamedPipeW loop if concurrent remotes become common.
     #[cfg(windows)]
@@ -85,6 +90,44 @@ pub(crate) fn check_peer_user(stream: &Stream, uid: nix::unistd::Uid) -> io::Res
     let peer = nix::unistd::getpeereid(stream)?.0.as_raw();
     #[cfg(not(target_vendor = "apple"))]
     let peer = stream.peer_cred()?.uid();
+    same_user(peer, uid)
+}
+
+/// Checks that the listener a client connected to belongs to `uid`.
+///
+/// An other user can bind the name first (abstract sockets are shared by every user of the network namespace, and
+/// `/tmp` by every user), and would then receive the actions of `sk --remote`.
+#[cfg(unix)]
+pub(crate) fn check_listener_user(stream: &std::os::unix::net::UnixStream, uid: nix::unistd::Uid) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let peer = Some(nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)?.uid());
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    let peer = Some(nix::unistd::getpeereid(stream)?.0.as_raw());
+    // shortcut: no client-side check where nix cannot read the peer credentials (illumos, solaris, ...).
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )))]
+    let peer: Option<u32> = {
+        let _ = stream;
+        None
+    };
+    peer.map_or(Ok(()), |peer| same_user(peer, uid))
+}
+
+#[cfg(unix)]
+fn same_user(peer: u32, uid: nix::unistd::Uid) -> io::Result<()> {
     if peer != uid.as_raw() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
