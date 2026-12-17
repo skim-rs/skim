@@ -22,7 +22,7 @@ fn address(name: &str) -> String {
 /// # Errors
 ///
 /// Returns an error if no listener with this name accepts the connection, or `PermissionDenied` if the listener
-/// belongs to an other user.
+/// belongs to an other user. The owner check is available on Windows, Linux, Android, and BSDs (including macOS).
 pub fn connect(name: &str) -> io::Result<impl Write> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -44,7 +44,16 @@ pub fn connect(name: &str) -> io::Result<impl Write> {
     // shortcut: no retry on ERROR_PIPE_BUSY, add a WaitNamedPipeW loop if concurrent remotes become common.
     #[cfg(windows)]
     {
-        std::fs::OpenOptions::new().write(true).open(address(name))
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_DATA, READ_CONTROL, SECURITY_ANONYMOUS, SYNCHRONIZE};
+
+        // Do not let an unverified server impersonate the client during the check.
+        let pipe = std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE)
+            .security_qos_flags(SECURITY_ANONYMOUS)
+            .open(address(name))?;
+        check_pipe_owner(&pipe, current_user()?.sid())?;
+        Ok(pipe)
     }
 }
 
@@ -149,6 +158,44 @@ impl Drop for Listener {
     }
 }
 
+#[cfg(windows)]
+fn check_pipe_owner(pipe: &std::fs::File, user: windows_sys::Win32::Security::PSID) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle as _;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{EqualSid, OWNER_SECURITY_INFORMATION};
+
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: the pipe and user SID are live. On success the descriptor owns the returned SID.
+    let same_user = unsafe {
+        let status = GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &raw mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &raw mut descriptor,
+        );
+        if status != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(status.cast_signed()));
+        }
+        let same_user = !owner.is_null() && EqualSid(owner, user) != 0;
+        LocalFree(descriptor);
+        same_user
+    };
+    if !same_user {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "pipe owner does not match the current user",
+        ));
+    }
+    Ok(())
+}
+
 /// Async listener that accepts connections from the current user only.
 #[cfg(windows)]
 pub struct Listener {
@@ -199,6 +246,8 @@ impl Listener {
 struct PipeSecurity {
     descriptor: Box<windows_sys::Win32::Security::SECURITY_DESCRIPTOR>,
     acl: *mut windows_sys::Win32::Security::ACL,
+    // The security descriptor borrows its owner SID from this buffer.
+    owner: Box<TokenUserBuffer>,
 }
 
 // SAFETY: the descriptor and the ACL are owned and not changed after construction.
@@ -217,55 +266,75 @@ impl Drop for PipeSecurity {
 }
 
 #[cfg(windows)]
+#[repr(C)]
+struct TokenUserBuffer {
+    user: windows_sys::Win32::Security::TOKEN_USER,
+    sid: [std::mem::MaybeUninit<u8>; windows_sys::Win32::Security::SECURITY_MAX_SID_SIZE as usize],
+}
+
+#[cfg(windows)]
+impl TokenUserBuffer {
+    fn sid(&self) -> windows_sys::Win32::Security::PSID {
+        self.user.User.Sid
+    }
+}
+
+#[cfg(windows)]
+fn current_user() -> io::Result<Box<TokenUserBuffer>> {
+    use std::io::Error;
+
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenUser};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = null_mut();
+    let mut user = Box::<TokenUserBuffer>::new_uninit();
+    // SAFETY: the buffers have the required size and alignment. Each successful call initializes its output.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        let mut size = 0;
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            u32::try_from(size_of::<TokenUserBuffer>()).unwrap(),
+            &raw mut size,
+        ) == 0
+        {
+            return Err(Error::last_os_error());
+        }
+        Ok(user.assume_init())
+    }
+}
+
+#[cfg(windows)]
 impl PipeSecurity {
     fn current_user() -> io::Result<Self> {
         use std::io::Error;
-        use std::mem::{MaybeUninit, size_of};
-        use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
         use std::ptr::{null, null_mut};
         use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::Security::Authorization::{
             BuildTrusteeWithSidW, EXPLICIT_ACCESS_W, SET_ACCESS, SetEntriesInAclW,
         };
         use windows_sys::Win32::Security::{
-            GetTokenInformation, InitializeSecurityDescriptor, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
-            SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            InitializeSecurityDescriptor, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner,
         };
         use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
         use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-        #[repr(C)]
-        struct TokenUserBuffer {
-            user: TOKEN_USER,
-            sid: [u8; SECURITY_MAX_SID_SIZE as usize],
-        }
-
-        let mut token = null_mut();
-        let mut user = MaybeUninit::<TokenUserBuffer>::uninit();
-        // SAFETY: the buffers have the required size and alignment. Each successful call initializes its output.
+        let owner = current_user()?;
+        // SAFETY: the descriptor and owner SID remain live for pipe creation.
         unsafe {
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
-                return Err(Error::last_os_error());
-            }
-            let token = OwnedHandle::from_raw_handle(token);
-            let mut size = 0;
-            if GetTokenInformation(
-                token.as_raw_handle(),
-                TokenUser,
-                user.as_mut_ptr().cast(),
-                u32::try_from(size_of::<TokenUserBuffer>()).unwrap(),
-                &raw mut size,
-            ) == 0
-            {
-                return Err(Error::last_os_error());
-            }
             let mut entry = EXPLICIT_ACCESS_W {
                 grfAccessPermissions: FILE_GENERIC_READ | FILE_GENERIC_WRITE,
                 grfAccessMode: SET_ACCESS,
                 ..Default::default()
             };
-            BuildTrusteeWithSidW(&raw mut entry.Trustee, (*user.as_ptr()).user.User.Sid);
+            BuildTrusteeWithSidW(&raw mut entry.Trustee, owner.sid());
             let mut acl = null_mut();
             let status = SetEntriesInAclW(1, &raw const entry, null(), &raw mut acl);
             if status != ERROR_SUCCESS {
@@ -275,10 +344,12 @@ impl PipeSecurity {
             let mut security = Self {
                 descriptor: Box::new(SECURITY_DESCRIPTOR::default()),
                 acl,
+                owner,
             };
             let descriptor = (&raw mut *security.descriptor).cast();
             if InitializeSecurityDescriptor(descriptor, SECURITY_DESCRIPTOR_REVISION) == 0
                 || SetSecurityDescriptorDacl(descriptor, 1, acl, 0) == 0
+                || SetSecurityDescriptorOwner(descriptor, security.owner.sid(), 0) == 0
             {
                 return Err(Error::last_os_error());
             }
@@ -300,5 +371,44 @@ impl PipeSecurity {
                 .first_pipe_instance(first)
                 .create_with_security_attributes_raw(address, (&raw mut attributes).cast())
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remote_checks_the_pipe_owner_before_writing() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use tokio::io::AsyncReadExt as _;
+        use windows_sys::Win32::Security::{CreateWellKnownSid, SECURITY_MAX_SID_SIZE, WinNullSid};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_DATA, READ_CONTROL, SYNCHRONIZE};
+
+        let name = format!("skim-owner-test-{}", std::process::id());
+        let mut listener = Listener::bind(&name).unwrap();
+        let mut client = connect(&name).unwrap();
+        let mut server = listener.accept().await.unwrap();
+        client.write_all(b"test").unwrap();
+        let mut data = [0; 4];
+        server.read_exact(&mut data).await.unwrap();
+        assert_eq!(&data, b"test");
+
+        let pipe = std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE)
+            .open(address(&name))
+            .unwrap();
+        let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
+        let mut size = u32::try_from(size_of_val(&sid)).unwrap();
+        let sid = sid.as_mut_ptr().cast();
+        // SAFETY: the aligned buffer has enough space for a SID.
+        assert_ne!(
+            unsafe { CreateWellKnownSid(WinNullSid, std::ptr::null_mut(), sid, &raw mut size) },
+            0
+        );
+        assert_eq!(
+            check_pipe_owner(&pipe, sid).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 }
