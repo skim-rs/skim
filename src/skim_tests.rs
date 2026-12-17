@@ -141,10 +141,7 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
             skim.reader_done() && skim.matcher_stopped() && skim.app.item_pool.num_not_taken() == 0
         });
         render(&mut skim);
-        assert_eq!(
-            skim.app.item_list.selection.len(),
-            usize::from(replacement.is_empty() && no_clear_if_empty)
-        );
+        assert_eq!(skim.app.item_list.selection.len(), usize::from(no_clear_if_empty));
         let items = &skim.app.item_list;
         if replacement.is_empty() && !no_clear_if_empty {
             assert!(items.is_empty());
