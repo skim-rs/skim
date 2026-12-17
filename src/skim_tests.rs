@@ -21,6 +21,18 @@ async fn listener_accepts_same_user() {
     drop(peer);
 }
 
+/// `sk --remote` refuses a listener that belongs to an other user.
+#[cfg(all(feature = "listen", unix))]
+#[test]
+fn remote_checks_listener_user() {
+    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let uid = nix::unistd::geteuid();
+    crate::ipc::check_listener_user(&client, uid).unwrap();
+    let other_uid = nix::unistd::Uid::from_raw(uid.as_raw() ^ 1);
+    let err = crate::ipc::check_listener_user(&client, other_uid).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
 /// `sk --remote` writes and closes before skim accepts: the peer check must still pass (macOS regression).
 #[cfg(all(feature = "listen", unix))]
 #[tokio::test]
@@ -141,10 +153,7 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
             skim.reader_done() && skim.matcher_stopped() && skim.app.item_pool.num_not_taken() == 0
         });
         render(&mut skim);
-        assert_eq!(
-            skim.app.item_list.selection.len(),
-            usize::from(replacement.is_empty() && no_clear_if_empty)
-        );
+        assert_eq!(skim.app.item_list.selection.len(), usize::from(no_clear_if_empty));
         let items = &skim.app.item_list;
         if replacement.is_empty() && !no_clear_if_empty {
             assert!(items.is_empty());
