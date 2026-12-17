@@ -160,7 +160,7 @@ function! s:tmux_enabled()
 
   let output = system('tmux -V')
   let parts = matchlist(output, '^tmux \(\d\+\)\.\(\d\+\)')
-  let s:tmux = !v:shell_error && !empty(parts) && (parts[1] > 3 || parts[1] == 3 && parts[2] >= 2)
+  let s:tmux = !v:shell_error && !empty(parts) && (parts[1] > 3 || parts[1] == 3 && parts[2] >= 3)
   return s:tmux
 endfunction
 

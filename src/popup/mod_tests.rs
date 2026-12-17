@@ -1,5 +1,42 @@
 use super::*;
 
+#[test]
+fn popup_round_trip_keeps_accept_key_command_and_item_score() {
+    for key in [
+        None,
+        Some(""),
+        Some("enter"),
+        Some("ctrl-t"),
+        Some("ctrl-x"),
+        Some("ctrl-v"),
+    ] {
+        let mut opts = SkimOptions::default();
+        opts.output_format = Some("custom".into());
+        opts.popup_protocol = true;
+        let protocol = crate::output::BinOptions::from_opts(&opts);
+        let output = SkimOutput {
+            final_event: Event::Action(Action::Accept(key.map(str::to_owned))),
+            is_abort: false,
+            final_key: KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            query: "query".into(),
+            cmd: "final\ncommand".into(),
+            selected_items: vec![MatchedItem::new(Arc::new("fileA\n🦀\0".to_owned()), 0, 42)],
+            current: None,
+            header: "header".into(),
+        };
+        let mut bytes = Vec::new();
+        output.write_output(&mut bytes, &protocol).unwrap();
+        let decoded = parse_output(std::str::from_utf8(&bytes).unwrap(), false).unwrap();
+        assert!(matches!(decoded.final_event, Event::Action(Action::Accept(token)) if token.as_deref() == key));
+        assert_eq!(decoded.cmd, output.cmd);
+        assert_eq!(decoded.query, output.query);
+        assert_eq!(decoded.header, output.header);
+        assert_eq!(decoded.selected_items.len(), 1);
+        assert_eq!(decoded.selected_items[0].output(), "fileA\n🦀\0");
+        assert_eq!(decoded.selected_items[0].score, 42);
+    }
+}
+
 // ── PopupWindowDir::from ──────────────────────────────────────────────────
 
 #[test]

@@ -49,6 +49,29 @@ impl SkimOutput {
     ///
     /// Returns any [`io::Error`] produced while writing to `out`.
     pub fn write_output<W: Write>(&self, out: &mut W, opts: &BinOptions) -> io::Result<()> {
+        if opts.popup_protocol {
+            for field in [&self.query, &self.cmd, &self.header] {
+                opts.write_record(out, field)?;
+            }
+            opts.write_text(
+                out,
+                &self
+                    .current
+                    .as_ref()
+                    .map_or_else(Default::default, |item| item.output()),
+            )?;
+            match &self.final_event {
+                Event::Action(Action::Accept(Some(key))) => {
+                    opts.write_record(out, "1")?;
+                    opts.write_record(out, key)?;
+                }
+                _ => opts.write_record(out, "0")?,
+            }
+            for item in &self.selected_items {
+                opts.write_item(out, item.item.as_ref(), item.score)?;
+            }
+            return Ok(());
+        }
         if let Some(ref output_format) = opts.output_format {
             write!(
                 out,
@@ -117,6 +140,8 @@ impl SkimOutput {
 #[derive(Builder)]
 #[allow(missing_docs, clippy::struct_excessive_bools)]
 pub struct BinOptions {
+    #[builder(setter(skip), default)]
+    popup_protocol: bool,
     output_ending: String,
     print_query: bool,
     print_cmd: bool,
@@ -130,18 +155,27 @@ pub struct BinOptions {
 }
 
 impl BinOptions {
-    fn write_item(&self, out: &mut impl Write, item: &dyn crate::SkimItem, score: i32) -> io::Result<()> {
-        if self.strip_ansi {
-            write!(
-                out,
-                "{}{}",
-                crate::helper::item::strip_ansi_text(&item.output()),
-                self.output_ending
-            )?;
+    fn write_record(&self, out: &mut impl Write, record: &str) -> io::Result<()> {
+        if self.popup_protocol {
+            write!(out, "{}:{record}", record.len())
         } else {
-            write!(out, "{}{}", item.output(), self.output_ending)?;
+            write!(out, "{record}{}", self.output_ending)
         }
-        if self.print_score {
+    }
+
+    fn write_text(&self, out: &mut impl Write, text: &str) -> io::Result<()> {
+        if self.strip_ansi {
+            self.write_record(out, &crate::helper::item::strip_ansi_text(text))
+        } else {
+            self.write_record(out, text)
+        }
+    }
+
+    fn write_item(&self, out: &mut impl Write, item: &dyn crate::SkimItem, score: i32) -> io::Result<()> {
+        self.write_text(out, &item.output())?;
+        if self.popup_protocol {
+            self.write_record(out, &score.to_string())?;
+        } else if self.print_score {
             write!(out, "{}{}", score, self.output_ending)?;
         }
         Ok(())
@@ -168,6 +202,7 @@ impl BinOptions {
     #[must_use]
     pub fn from_opts(opts: &SkimOptions) -> Self {
         Self {
+            popup_protocol: opts.popup_protocol,
             print_query: opts.print_query,
             print_cmd: opts.print_cmd,
             print_score: opts.print_score,

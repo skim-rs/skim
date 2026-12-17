@@ -81,10 +81,7 @@ fn tmux_vanilla() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--print-query"));
-    assert!(cmd.contains("--print-header"));
-    assert!(cmd.contains("--print-current"));
-    assert!(cmd.contains("--print-score"));
+    assert!(cmd.contains("--__popup-protocol"));
     assert!(!cmd.contains("<"));
 
     Ok(())
@@ -118,34 +115,6 @@ fn tmux_border_label_is_a_popup_name_alias() -> Result<()> {
         args.windows(2).any(|pair| pair == ["-T", "Command history"]),
         "missing popup title: {cmd:?}"
     );
-
-    Ok(())
-}
-
-#[test]
-fn tmux_output_format() -> Result<()> {
-    let mut tmux = ZellijController::new()?;
-    let outfile = setup_tmux_mock(&tmux)?;
-    tmux.start_sk(
-        None,
-        &[
-            "--tmux",
-            "--output-format",
-            "output-format",
-            "--output-format=output-format",
-        ],
-    )?;
-    tmux.until(|_| Path::new(&outfile).exists())?;
-    let cmd = get_tmux_cmd(&outfile)?;
-    assert!(cmd.starts_with("display-popup"));
-    assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--print-query"));
-    assert!(cmd.contains("--print-header"));
-    assert!(cmd.contains("--print-current"));
-    assert!(cmd.contains("--print-score"));
-    assert!(cmd.contains("--print-score"));
-    assert!(!cmd.contains("output-format"));
-    assert!(!cmd.contains("<"));
 
     Ok(())
 }

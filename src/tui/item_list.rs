@@ -568,7 +568,7 @@ impl ItemList {
     /// Moves the top of the viewport down only as far as necessary.
     fn advance_to_fit(&self, available_rows: usize) -> (usize, usize) {
         if self.current == self.offset {
-            return (self.offset, self.sub_offset);
+            return (self.offset, if self.wrap { 0 } else { self.sub_offset });
         }
         if self.multiline.is_none() && !self.wrap {
             return (

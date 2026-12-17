@@ -200,6 +200,7 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '--sync[Synchronous search for multi-staged filtering]' \
 '--shell-bindings[Generate shell key bindings - only for bash, zsh and fish]' \
 '--man[Generate man page and output it to stdout]' \
+'--__popup-protocol[]' \
 '-x[]' \
 '--extended[]' \
 '--filepath-word[]' \

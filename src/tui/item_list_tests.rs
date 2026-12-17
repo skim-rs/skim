@@ -593,6 +593,21 @@ fn scroll_off_keeps_the_cursor_visible_with_wrapped_rows() {
 }
 
 #[test]
+fn returning_to_a_clipped_wrapped_item_shows_the_cursor() {
+    let mut il = ItemList::from_texts(&["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+    il.direction = ListDirection::TopToBottom;
+    il.wrap = true;
+    il.current = 1;
+    render_list(&mut il, 8, 3);
+    assert_eq!((il.offset, il.sub_offset), (0, 1));
+
+    il.current = 0;
+    let buffer = render_list(&mut il, 8, 3);
+    assert_eq!(il.sub_offset, 0);
+    assert_eq!(buffer.cell((0, 0)).unwrap().symbol(), ">");
+}
+
+#[test]
 fn scroll_off_keeps_items_around_the_cursor() {
     let mut il = list(20);
     il.scroll_off = 2;
