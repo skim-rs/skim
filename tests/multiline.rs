@@ -293,3 +293,18 @@ insta_test!(multiline_nth, [
     @char 'f';
     @snap;
 });
+
+// ============================================================================
+// Section: ANSI colors and highlighting on continuation lines
+// ============================================================================
+
+// ANSI colors must be kept on every display line of a multiline item, not only the first,
+// including a color that is still open when the separator is reached.
+insta_test!(multiline_ansi_colors, @bytes b"\x1b[31mred\x1b[0m\\n\x1b[32mgreen\x1b[0m\\n\x1b[34mblue\\nstill blue\x1b[0m\nplain\n", &["--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// A match on a continuation line must be highlighted there.
+insta_test!(multiline_match_highlight_second_line, ["first\\nsecond", "other"], &["--multiline", "-q", "cond"], {
+    @snap_color;
+});
