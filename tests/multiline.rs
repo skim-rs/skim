@@ -315,6 +315,11 @@ insta_test!(multiline_read0_ansi, @bytes b"\x1b[31mfirst\nsecond\x1b[0m\x00other
     @snap_color;
 });
 
+// Same with a CRLF line break: the `\r` stays at the end of the first line.
+insta_test!(multiline_read0_ansi_crlf, @bytes b"\x1b[31mfirst\r\nsecond\x1b[0m\x00other\x00", &["--read0", "--ansi", "--multiline"], {
+    @snap_color;
+});
+
 // A match on a continuation line must not stop the other lines from honouring --keep-right.
 insta_test!(multiline_keep_right_match_other_line, ["head|abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|target"], &["--multiline", "|", "--keep-right", "-q", "target"], {
     @snap;

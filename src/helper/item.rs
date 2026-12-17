@@ -371,12 +371,25 @@ impl SkimItem for DefaultSkimItem {
                 return context.to_line(Cow::Borrowed(&self.text));
             };
 
-            // Extract all spans from the parsed text, keeping the newlines between its lines so
-            // that char positions match the stripped text (e.g. with --read0)
+            // Extract all spans from the parsed text, keeping the line breaks (`\n`, `\r\n` or `\r`)
+            // between its lines, as found in the stripped text, so that char positions match the
+            // stripped text (e.g. with --read0)
+            let mut stripped = self.stripped_text().unwrap_or_default().chars();
             let mut all_spans: Vec<Span> = Vec::new();
             for (i, line) in parsed_text.lines.into_iter().enumerate() {
                 if i > 0 {
-                    all_spans.push(Span::raw("\n"));
+                    let line_break = match stripped.next() {
+                        Some('\r') if stripped.clone().next() == Some('\n') => {
+                            stripped.next();
+                            "\r\n"
+                        }
+                        Some('\r') => "\r",
+                        _ => "\n",
+                    };
+                    all_spans.push(Span::raw(line_break));
+                }
+                for span in &line.spans {
+                    stripped.by_ref().take(span.content.chars().count()).for_each(drop);
                 }
                 all_spans.extend(line.spans);
             }
