@@ -571,6 +571,28 @@ fn scroll_off_keeps_the_multiline_viewport_stable() {
 }
 
 #[test]
+fn scroll_off_keeps_the_cursor_visible_with_wrapped_rows() {
+    for direction in [ListDirection::TopToBottom, ListDirection::BottomToTop] {
+        let mut il = ItemList::from_texts(&[
+            "aaaaaaaaaaa",
+            "bbbbbbbbbbb",
+            "ccccccccccc",
+            "ddddddddddd",
+            "eeeeeeeeeee",
+        ]);
+        il.direction = direction;
+        il.wrap = true;
+        il.scroll_off = 2;
+        render_list(&mut il, 8, 5);
+        il.current = 3;
+        let buffer = render_list(&mut il, 8, 5);
+        let cursor_row = (0..5).find(|&y| buffer.cell((0, y)).unwrap().symbol() == ">").unwrap();
+        assert_eq!(il.item_at_visual_row(usize::from(cursor_row)), Some(3));
+        assert!(il.offset > 0);
+    }
+}
+
+#[test]
 fn scroll_off_keeps_items_around_the_cursor() {
     let mut il = list(20);
     il.scroll_off = 2;

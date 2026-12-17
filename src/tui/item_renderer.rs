@@ -1,5 +1,5 @@
 use ratatui::style::Color;
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{ListDirection, ListItem};
 use unicode_display_width::width as display_width;
 
@@ -120,15 +120,18 @@ impl<'a> ItemRenderer<'a> {
         // them when rendering in BottomToTop direction.
         let mut item_rows: Vec<ListItem<'static>> = Vec::new();
 
-        for (sub_idx, sub_text) in sub_lines.iter().enumerate().skip(skip_subs) {
-            if rows_used + added >= available_rows {
+        let mut skip_rows = if self.wrap { skip_subs } else { 0 };
+        let skip_lines = if self.wrap { 0 } else { skip_subs };
+        for (sub_idx, sub_text) in sub_lines.iter().enumerate().skip(skip_lines) {
+            let remaining = available_rows - rows_used - added;
+            if remaining == 0 {
                 break;
             }
 
-            let is_first = sub_idx == skip_subs;
-            let is_top_cutoff = is_first && skip_subs > 0;
-            let is_bottom_cutoff = rows_used + added + 1 >= available_rows && sub_idx + 1 < sub_lines.len();
-            let list_item = self.render_sub_line(
+            let is_first = sub_idx == skip_lines;
+            let is_top_cutoff = is_first && skip_lines > 0;
+            let is_bottom_cutoff = remaining == 1 && sub_idx + 1 < sub_lines.len();
+            let mut text = self.render_sub_line(
                 item,
                 matched_range,
                 sub_text,
@@ -137,14 +140,20 @@ impl<'a> ItemRenderer<'a> {
                     is_selected,
                     is_first,
                     is_first_sub_line: sub_idx == 0,
-                    needs_ellipsis: is_top_cutoff || is_bottom_cutoff,
+                    needs_ellipsis: !self.wrap && (is_top_cutoff || is_bottom_cutoff),
                 },
                 match_start_char,
                 match_end_char,
             );
 
-            item_rows.push(list_item);
-            added += 1;
+            let skip = skip_rows.min(text.lines.len());
+            skip_rows -= skip;
+            text.lines.drain(..skip);
+            text.lines.truncate(remaining);
+            if !text.lines.is_empty() {
+                added += text.lines.len();
+                item_rows.push(ListItem::new(text));
+            }
         }
 
         if self.reverse_sub_lines {
@@ -171,7 +180,7 @@ impl<'a> ItemRenderer<'a> {
         state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
-    ) -> ListItem<'static> {
+    ) -> Text<'static> {
         let mut all_spans = self.prefix_spans(item, state);
         let content_line = self.content_line(item, matched_range, sub_text, state, match_start_char, match_end_char);
 
@@ -187,7 +196,7 @@ impl<'a> ItemRenderer<'a> {
             }
         }
 
-        self.list_item_from_spans(all_spans, state.is_current)
+        self.text_from_spans(all_spans, state.is_current)
     }
 
     fn prefix_spans(&self, item: &MatchedItem, state: &SubLineState) -> Vec<Span<'static>> {
@@ -353,8 +362,8 @@ impl<'a> ItemRenderer<'a> {
         trimmed
     }
 
-    fn list_item_from_spans(&self, spans: Vec<Span<'static>>, is_current: bool) -> ListItem<'static> {
-        let mut text = ratatui::text::Text::from(Line::from(spans));
+    fn text_from_spans(&self, spans: Vec<Span<'static>>, is_current: bool) -> Text<'static> {
+        let mut text = Text::from(Line::from(spans));
         if self.wrap {
             text = wrap_text(
                 text,
@@ -364,7 +373,7 @@ impl<'a> ItemRenderer<'a> {
         if self.highlight_line && is_current {
             text = text.style(self.theme.current);
         }
-        text.into()
+        text
     }
 
     fn base_style(&self, is_current: bool) -> ratatui::style::Style {
