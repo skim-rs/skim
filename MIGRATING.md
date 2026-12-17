@@ -61,6 +61,7 @@
 - **Default build:** `--algo frizbee` and `--image` are removed from the default build. Build with
   `--features frizbee` and/or `--features image` to keep them.
 - **`sk-tmux`** is removed. Use `sk --tmux`.
+- **`--threads`** sets the matcher thread count. Skim caps it at the number of threads the reader does not use (the count selected by `--threads=0`).
 - **`--margin`, `--no-clear`, `--no-clear-start`, `--no-color`, `--phony`, `--literal`, `--scroll-off`, `--ghost`,
   `--preview-label` and `--no-multi-line`** now do something (5.9 accepted them and ignored them).
   An invalid `--margin` value is now an error.

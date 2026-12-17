@@ -2697,11 +2697,27 @@ fn from_options_threads_sets_matcher_pool_size() {
     let mut options = SkimOptions::default();
     options.threads = Some(3);
     let app = App::from_options(options, Arc::default(), String::new());
-    assert_eq!(app.matcher_pool.num_threads(), 3);
+    let available = NUM_THREADS.saturating_sub(app.reader_pool.num_threads()).max(1);
+    assert_eq!(app.matcher_pool.num_threads(), 3.min(available));
     assert_eq!(
         app.reader_pool.num_threads(),
         thread_pool::partition_threads(*NUM_THREADS).0
     );
+}
+
+#[test]
+fn from_options_caps_threads_at_the_zero_thread_budget() {
+    for flags in [vec![], vec![crate::options::FeatureFlag::SingleReader]] {
+        let count = |threads| {
+            let mut options = SkimOptions::default();
+            options.threads = Some(threads);
+            options.flags.clone_from(&flags);
+            App::from_options(options, Arc::default(), String::new())
+                .matcher_pool
+                .num_threads()
+        };
+        assert_eq!(count(u16::MAX), count(0));
+    }
 }
 
 #[test]
