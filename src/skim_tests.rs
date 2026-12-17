@@ -119,8 +119,10 @@ fn attaching_tui_sets_no_clear_before_event_handling() {
 fn no_clear_start_keeps_items_until_reload_results_or_completion() {
     for (no_clear_start, no_clear_if_empty, replacement) in [
         (true, false, "new"),
+        (true, false, "old"),
         (true, false, ""),
         (false, true, "new"),
+        (false, true, "old"),
         (false, true, ""),
         (true, true, "new"),
     ] {
@@ -145,6 +147,7 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
         wait_until(|| skim.matcher_stopped());
         render(&mut skim);
         assert_eq!(skim.app.item_list.get(0).unwrap().item.text(), "old");
+        skim.app.pending_preview_run = false;
         std::fs::write(gate, "").unwrap();
         wait_until(|| {
             skim.check_reader();
@@ -154,6 +157,12 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
         });
         render(&mut skim);
         assert_eq!(skim.app.item_list.selection.len(), usize::from(no_clear_if_empty));
+        if replacement == "old" {
+            assert!(
+                skim.app.pending_preview_run,
+                "reload must refresh a preview for equal item text"
+            );
+        }
         let items = &skim.app.item_list;
         if replacement.is_empty() && !no_clear_if_empty {
             assert!(items.is_empty());

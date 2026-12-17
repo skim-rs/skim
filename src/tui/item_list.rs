@@ -734,6 +734,7 @@ impl SkimWidget for ItemList {
 
         let processed = this.take_processed();
         let items_updated = processed.is_some();
+        let mut replaced_detached_items = false;
         if let Some(processed) = processed {
             let processed_len = processed.all.map_or(processed.items.len(), |all| all.len);
             debug!("Render: Got {processed_len} processed items");
@@ -751,6 +752,7 @@ impl SkimWidget for ItemList {
                 debug!("no_clear_if_empty: keeping {} old items for display", this.len());
                 this.showing_stale_items = true;
             } else {
+                replaced_detached_items = matches!(this.source, ItemSource::Detached(_));
                 if this.keep_on_reload {
                     // Like 5.9, `--no-clear-if-empty` keeps the selection across reloads.
                     if this.no_clear_if_empty {
@@ -868,7 +870,7 @@ impl SkimWidget for ItemList {
         let run_preview = if let Some(curr) = self.selected()
             && let Some(prev) = initial_current
         {
-            curr.text() != prev.text()
+            replaced_detached_items || curr.text() != prev.text()
         } else {
             self.selected().is_some() != initial_current.is_some()
         };
