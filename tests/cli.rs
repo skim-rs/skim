@@ -327,6 +327,19 @@ fn inherited_popup_backend_keeps_normal_output() {
 }
 
 #[test]
+fn popup_child_logs_do_not_change_protocol_stdout() {
+    let argv = ["--filter", "foo"];
+    let env = ("_SKIM_POPUP", "tmux:output");
+    let (code, quiet, stderr) = run_sk_argv("foo", &argv, &[env]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(quiet.starts_with("3:foo"));
+    let (code, logged, stderr) = run_sk_argv("foo", &argv, &[env, ("SKIM_LOG", "debug")]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("result:"));
+    assert_eq!(logged, quiet);
+}
+
+#[test]
 fn filter_mode_output_format_current_item_is_empty() {
     // `{}` expands to the *current* (highlighted) item, just like in previews.
     // Filter mode has no interactive cursor, so there is no current item and the

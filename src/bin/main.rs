@@ -20,9 +20,11 @@ use std::io::{BufReader, BufWriter, IsTerminal, Write};
 
 use skim::prelude::*;
 
-fn init_logger(opts: &SkimOptions) {
+fn init_logger(opts: &SkimOptions, popup_child: bool) {
     let target = if let Some(ref log_file) = opts.log_file.as_ref().or(std::env::var("SKIM_LOG_FILE").ok().as_ref()) {
         env_logger::Target::Pipe(Box::new(File::create(log_file).expect("Failed to create log file")))
+    } else if popup_child {
+        env_logger::Target::Stderr
     } else {
         env_logger::Target::Stdout
     };
@@ -77,7 +79,7 @@ fn main() -> Result<()> {
     let mut opts = SkimOptions::from_env().unwrap_or_else(|e| {
         e.exit();
     });
-    init_logger(&opts);
+    init_logger(&opts, popup_child);
 
     // Build the options after setting the log target
     opts = opts.build();
@@ -162,7 +164,9 @@ fn sk_main(mut opts: SkimOptions, popup_child: bool) -> Result<i32> {
     // output
 
     let mut filtered = None;
-    let Some(result) = check_and_run_popup(&opts).unwrap_or_else(|| {
+    let popup_result = check_and_run_popup(&opts);
+    let opened_popup = popup_result.is_some();
+    let Some(result) = popup_result.unwrap_or_else(|| {
         // read from pipe or command
         let rx_item = if io::stdin().is_terminal() || (opts.interactive && opts.cmd.is_some()) {
             None
@@ -210,6 +214,11 @@ fn sk_main(mut opts: SkimOptions, popup_child: bool) -> Result<i32> {
         out.flush()?;
         empty
     };
+
+    // The popup child saves history from its own, more recent snapshot.
+    if opened_popup {
+        return Ok(i32::from(empty));
+    }
 
     //------------------------------------------------------------------------------
     // write the history with latest item

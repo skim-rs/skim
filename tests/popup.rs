@@ -207,6 +207,36 @@ fn popup_filter_formats_current_and_selected_matches() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn popup_history_keeps_entries_added_before_the_child_starts() -> Result<()> {
+    let tmux = ZellijController::new()?;
+    setup_tmux_mock(&tmux)?;
+    let history = tmux.tempdir.path().join("query-history");
+    let output = tmux.tempdir.path().join("filter-output");
+    let part = output.with_extension("part");
+    std::fs::write(&history, "old\n")?;
+    std::fs::write(
+        tmux.tempdir.path().join("tmux"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' concurrent >> '{}'\nfor last do :; done\n_SKIM_POPUP=tmux:output exec sh -c \"$last\"\n",
+            history.display(),
+        ),
+    )?;
+    let command = format!(
+        "printf 'foo\\n' | {}{} --popup --filter foo --history '{}' > '{}' && mv '{}' '{}'",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh(),
+        history.display(),
+        part.display(),
+        part.display(),
+        output.display(),
+    );
+    tmux.send_keys(&[Str(&command), Enter])?;
+    tmux.until(|_| output.exists())?;
+    assert_eq!(std::fs::read_to_string(history)?, "old\nconcurrent\nfoo");
+    Ok(())
+}
+
 /// `toggle-zoom` in a Zellij popup zooms the floating pane to the whole tab, and back.
 #[test]
 fn zellij_popup_toggle_zoom() -> Result<()> {
