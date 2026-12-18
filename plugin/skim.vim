@@ -407,7 +407,8 @@ try
   elseif use_term
     let optstr .= ' --no-height'
   endif
-  let command = prefix.skim_exec.(use_tmux ? s:tmux_options(dict) : '').' '.optstr.' > '.temps.result
+  " An explicit tmux layout must take priority over an outer Zellij session.
+  let command = prefix.(use_tmux ? 'env -u ZELLIJ ' : '').skim_exec.(use_tmux ? s:tmux_options(dict) : '').' '.optstr.' > '.temps.result
 
   if use_term
     return s:execute_term(dict, command, temps)

@@ -160,7 +160,8 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         };
         // A custom format can reference the entire selection with {+}.
         let write_matches = opts.filter.is_some() && opts.output_format.is_none();
-        let print_current = opts.print_current;
+        let popup_filter = opts.popup_protocol && opts.filter.is_some();
+        let print_current = opts.print_current || popup_filter;
         let mut skim = Skim::run_until_exit(opts, rx_item).ok()?;
         if write_matches {
             filtered = Some(std::mem::take(&mut skim.app_mut().item_list));
@@ -170,6 +171,8 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
             output.current = (0..matches.len())
                 .filter_map(|pos| matches.get(pos))
                 .find(|item| !item.item.disabled());
+        } else if popup_filter {
+            output.current = output.selected_items.first().cloned();
         }
         Some(output)
     }) else {

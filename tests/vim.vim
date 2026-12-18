@@ -2,12 +2,13 @@
 let s:bin = tempname()
 call mkdir(s:bin)
 try
-  call writefile(['#!/bin/sh', 'printf "%s\n" "$@" > "$SKIM_TEST_ARGS"', 'head -n 1'], s:bin.'/sk')
+  call writefile(['#!/bin/sh', 'test -z "${ZELLIJ+x}" || exit 2', 'printf "%s\n" "$@" > "$SKIM_TEST_ARGS"', 'head -n 1'], s:bin.'/sk')
   call writefile(['#!/bin/sh', 'echo tmux 3.10'], s:bin.'/tmux')
   call setfperm(s:bin.'/sk', 'rwx------')
   call setfperm(s:bin.'/tmux', 'rwx------')
   let $PATH = s:bin.':'.$PATH
   let $TMUX = 'test'
+  let $ZELLIJ = 'test'
   let $SKIM_TEST_ARGS = s:bin.'/args'
   source plugin/skim.vim
   call assert_equal(2, exists(':SK'))

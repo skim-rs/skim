@@ -188,6 +188,25 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn popup_filter_formats_current_and_selected_matches() -> Result<()> {
+    let zellij = ZellijController::new()?;
+    let output = zellij.tempdir.path().join("filter-output");
+    let part = output.with_extension("part");
+    let command = format!(
+        "printf 'foo\\nfood\\nbar\\n' | {}{} --popup --filter foo --no-sort --output-format '{{}} {{+}}' > '{}' && mv '{}' '{}'",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh(),
+        part.display(),
+        part.display(),
+        output.display(),
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|_| output.exists())?;
+    assert_eq!(std::fs::read_to_string(output)?, "foo foo food\n");
+    Ok(())
+}
+
 /// `toggle-zoom` in a Zellij popup zooms the floating pane to the whole tab, and back.
 #[test]
 fn zellij_popup_toggle_zoom() -> Result<()> {
