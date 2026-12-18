@@ -293,3 +293,39 @@ insta_test!(multiline_nth, [
     @char 'f';
     @snap;
 });
+
+// ============================================================================
+// Section: ANSI colors and highlighting on continuation lines
+// ============================================================================
+
+// ANSI colors must be kept on every display line of a multiline item, not only the first,
+// including a color that is still open when the separator is reached.
+insta_test!(multiline_ansi_colors, @bytes b"\x1b[31mred\x1b[0m\\n\x1b[32mgreen\x1b[0m\\n\x1b[34mblue\\nstill blue\x1b[0m\nplain\n", &["--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// A match on a continuation line must be highlighted there.
+insta_test!(multiline_match_highlight_second_line, ["first\\nsecond", "other"], &["--multiline", "-q", "cond"], {
+    @snap_color;
+});
+
+// With --read0 the separator is a real newline; ANSI parsing must not shift the continuation
+// lines (regression: the first char of the second line was dropped).
+insta_test!(multiline_read0_ansi, @bytes b"\x1b[31mfirst\nsecond\x1b[0m\x00other\x00", &["--read0", "--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// Same with a CRLF line break: the `\r` stays at the end of the first line.
+insta_test!(multiline_read0_ansi_crlf, @bytes b"\x1b[31mfirst\r\nsecond\x1b[0m\x00other\x00", &["--read0", "--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// An escape between CR and LF makes them two line breaks for the ANSI parser, not one CRLF.
+insta_test!(multiline_read0_ansi_cr_escape_lf, @bytes b"\x1b[31mfirst\r\x1b[32m\nsecond\x1b[0m\x00other\x00", &["--read0", "--ansi", "--multiline"], {
+    @snap_color;
+});
+
+// A match on a continuation line must not stop the other lines from honouring --keep-right.
+insta_test!(multiline_keep_right_match_other_line, ["head|abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|target"], &["--multiline", "|", "--keep-right", "-q", "target"], {
+    @snap;
+});

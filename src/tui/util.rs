@@ -41,6 +41,24 @@ pub(crate) fn clip_line_to_chars(line: Line<'_>, max_chars: usize) -> Line<'stat
     Line::from(clipped)
 }
 
+/// Drops the first `n` characters of a [`Line`], preserving per-span styles.
+pub(crate) fn skip_line_chars(line: Line<'static>, mut n: usize) -> Line<'static> {
+    let mut spans = Vec::with_capacity(line.spans.len());
+    for span in line.spans {
+        let len = span.content.chars().count();
+        if n >= len {
+            n -= len;
+        } else {
+            spans.push(Span::styled(
+                span.content.chars().skip(n).collect::<String>(),
+                span.style,
+            ));
+            n = 0;
+        }
+    }
+    Line::from(spans)
+}
+
 // Directly taken from https://docs.rs/unicode-display-width/0.3.0/src/unicode_display_width/lib.rs.html#77-81
 #[inline]
 pub fn char_display_width(c: char) -> usize {

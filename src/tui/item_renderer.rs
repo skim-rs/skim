@@ -6,7 +6,7 @@ use unicode_display_width::width as display_width;
 use crate::item::MatchedItem;
 use crate::theme::ColorTheme;
 use crate::tui::item_list::ItemList;
-use crate::tui::util::{char_display_width, clip_line_to_chars, wrap_text};
+use crate::tui::util::{char_display_width, clip_line_to_chars, skip_line_chars, wrap_text};
 use crate::{DisplayContext, MatchRange};
 
 #[allow(clippy::struct_excessive_bools)]
@@ -17,8 +17,8 @@ struct SubLineState {
     is_selected: bool,
     /// First item on the screen
     is_first: bool,
-    /// First line of the item
-    is_first_sub_line: bool,
+    /// Char offset of this line in the item text
+    sub_line_start: usize,
     needs_ellipsis: bool,
 }
 
@@ -122,7 +122,14 @@ impl<'a> ItemRenderer<'a> {
 
         let mut skip_rows = if self.wrap { skip_subs } else { 0 };
         let skip_lines = if self.wrap { 0 } else { skip_subs };
-        for (sub_idx, sub_text) in sub_lines.iter().enumerate().skip(skip_lines) {
+        let sep_len = self.multiline.map_or(0, |sep| sep.chars().count());
+        let mut sub_line_start = 0;
+        for (sub_idx, sub_text) in sub_lines.iter().enumerate() {
+            let start = sub_line_start;
+            sub_line_start += sub_text.chars().count() + sep_len;
+            if sub_idx < skip_lines {
+                continue;
+            }
             let remaining = available_rows.saturating_sub(rows_used).saturating_sub(added);
             if remaining == 0 {
                 break;
@@ -139,7 +146,7 @@ impl<'a> ItemRenderer<'a> {
                     is_current,
                     is_selected,
                     is_first,
-                    is_first_sub_line: sub_idx == 0,
+                    sub_line_start: start,
                     needs_ellipsis: !self.wrap && (is_top_cutoff || is_bottom_cutoff),
                 },
                 match_start_char,
@@ -267,18 +274,7 @@ impl<'a> ItemRenderer<'a> {
         match_start_char: usize,
         match_end_char: usize,
     ) -> Line<'static> {
-        let mut line = if state.is_first && state.is_first_sub_line {
-            self.first_sub_line_content(
-                item,
-                matched_range,
-                sub_text,
-                state.is_current,
-                match_start_char,
-                match_end_char,
-            )
-        } else {
-            self.continuation_sub_line_content(sub_text, state.is_current)
-        };
+        let mut line = self.sub_line_content(item, matched_range, sub_text, state, match_start_char, match_end_char);
         if self.wrap {
             let mut width = 0;
             for span in &mut line.spans {
@@ -289,16 +285,17 @@ impl<'a> ItemRenderer<'a> {
         line
     }
 
-    fn first_sub_line_content(
+    fn sub_line_content(
         &self,
         item: &MatchedItem,
         matched_range: Option<&MatchRange>,
-        first_sub_line: &str,
-        is_current: bool,
+        sub_line: &str,
+        state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Line<'static> {
-        let first_sub_char_len = first_sub_line.chars().count();
+        let is_current = state.is_current;
+        let start = state.sub_line_start;
         let dl = item.item.display(DisplayContext {
             score: item.score,
             matches: matched_range.cloned(),
@@ -307,34 +304,29 @@ impl<'a> ItemRenderer<'a> {
             matched_styles: self.theme.matched_styles(is_current),
         });
 
-        // In multiline mode the first rendered line must be clipped to the first text sub-line.
+        // In multiline mode the rendered line must be cut down to its text sub-line, keeping the
+        // styles (ANSI colors, match highlights) of the full display line.
         // Without multiline, custom display text may legitimately be longer than item.text().
         let mut line = if self.multiline.is_some() {
-            clip_line_to_chars(dl, first_sub_char_len)
+            skip_line_chars(clip_line_to_chars(dl, start + sub_line.chars().count()), start)
         } else {
             dl
         };
         if !self.wrap {
             let (shift, full_width, _, _) = if self.multiline.is_some() {
-                self.calc_hscroll(first_sub_line, match_start_char, match_end_char)
+                // Only the first sub-line scrolls to the match: the others scroll as unmatched lines.
+                let (match_start, match_end) = if start == 0 {
+                    (match_start_char, match_end_char)
+                } else {
+                    (0, 0)
+                };
+                self.calc_hscroll(sub_line, match_start, match_end)
             } else {
-                self.calc_line_hscroll(&line, first_sub_line, match_start_char, match_end_char)
+                self.calc_line_hscroll(&line, sub_line, match_start_char, match_end_char)
             };
             line = self.apply_hscroll(line, shift, full_width);
         }
         Self::into_static_line(line)
-    }
-
-    fn continuation_sub_line_content(&self, sub_text: &str, is_current: bool) -> Line<'static> {
-        let sub_str = sub_text.to_string();
-        let raw: Line<'static> = Line::from(vec![Span::styled(sub_str, self.base_style(is_current))]);
-        if self.wrap {
-            raw
-        } else {
-            let (shift, full_width, _, _) = self.calc_hscroll(sub_text, 0, 0);
-            let scrolled = self.apply_hscroll(raw, shift, full_width);
-            Self::into_static_line(scrolled)
-        }
     }
 
     fn trim_with_ellipsis(&self, content_line: Line<'static>, is_current: bool) -> Vec<Span<'static>> {

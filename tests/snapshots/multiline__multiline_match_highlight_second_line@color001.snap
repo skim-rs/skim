@@ -1,0 +1,14 @@
+---
+source: tests/multiline.rs
+description: "input: items [\"first\\\\nsecond\", \"other\"]\noptions: --multiline -q cond"
+---
+(20, 0..1) ">" fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 2..7) "first" bg=Indexed(236)
+(21, 0..1) " " fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..4) "se" bg=Indexed(236)
+(21, 4..8) "cond" fg=Indexed(151) bg=Indexed(236)
+(22, 0..5) "  1/2" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)
