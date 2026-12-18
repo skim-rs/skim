@@ -337,6 +337,12 @@ fn popup_child_logs_do_not_change_protocol_stdout() {
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stderr.contains("result:"));
     assert_eq!(logged, quiet);
+
+    let argv = ["--select-1", "--query", "foo"];
+    let (code, stdout, stderr) = run_sk_argv("foo", &argv, &[env, ("SKIM_LOG", "debug")]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.starts_with("3:foo"));
+    assert!(stderr.is_empty(), "{stderr}");
 }
 
 #[test]

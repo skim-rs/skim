@@ -193,9 +193,13 @@ fn popup_filter_formats_current_and_selected_matches() -> Result<()> {
     let zellij = ZellijController::new()?;
     let output = zellij.tempdir.path().join("filter-output");
     let part = output.with_extension("part");
+    let history = zellij.tempdir.path().join("query-history");
+    let options = zellij.tempdir.path().join("options;");
+    std::fs::write(&options, format!("--history '{}'", history.display()))?;
     let command = format!(
-        "printf 'foo\\nfood\\nbar\\n' | {}{} --popup --filter foo --no-sort --output-format '{{}} {{+}}' > '{}' && mv '{}' '{}'",
+        "printf 'foo\\nfood\\nbar\\n' | {}SKIM_OPTIONS_FILE='{}' {} --popup --filter foo --no-sort --output-format '{{}} {{+}}' > '{}' && mv '{}' '{}'",
         common::SKIM_SHELL_ENV_CLEAR,
+        options.display(),
         common::sk_sh(),
         part.display(),
         part.display(),
@@ -204,6 +208,7 @@ fn popup_filter_formats_current_and_selected_matches() -> Result<()> {
     zellij.send_keys(&[Str(&command), Enter])?;
     zellij.until(|_| output.exists())?;
     assert_eq!(std::fs::read_to_string(output)?, "foo foo food\n");
+    assert_eq!(std::fs::read_to_string(history)?, "foo");
     Ok(())
 }
 

@@ -234,7 +234,6 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
 
     for (name, value) in std::env::vars() {
         if name.starts_with("SKIM") || name == "PATH" || name.starts_with("RUST") {
-            let value = sanitize_value(value);
             debug!("adding {name} = {value} to the command's env");
             popup.add_env(&name, &value);
         }
@@ -340,16 +339,6 @@ fn on_path_in(path: Option<&std::ffi::OsStr>, bin: &str) -> bool {
             p.is_file() && access(&p, AccessFlags::X_OK).is_ok()
         })
     })
-}
-
-fn sanitize_value(value: String) -> String {
-    if !value.ends_with(';') {
-        return value;
-    }
-
-    let mut value = value.clone();
-    value.replace_range(value.len() - 1.., "\\;");
-    value
 }
 
 #[cfg(test)]

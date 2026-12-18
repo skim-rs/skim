@@ -23,6 +23,9 @@ use skim::prelude::*;
 fn init_logger(opts: &SkimOptions, popup_child: bool) {
     let target = if let Some(ref log_file) = opts.log_file.as_ref().or(std::env::var("SKIM_LOG_FILE").ok().as_ref()) {
         env_logger::Target::Pipe(Box::new(File::create(log_file).expect("Failed to create log file")))
+    } else if popup_child && opts.filter.is_none() {
+        // Popup stdout carries results and stderr carries the TUI.
+        env_logger::Target::Pipe(Box::new(io::sink()))
     } else if popup_child {
         env_logger::Target::Stderr
     } else {

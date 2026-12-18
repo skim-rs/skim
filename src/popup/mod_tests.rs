@@ -69,27 +69,6 @@ fn popup_name_uses_configured_name() {
     assert_eq!(popup_name(&opts), "Command history");
 }
 
-// ── sanitize_value ────────────────────────────────────────────────────────
-
-#[test]
-fn sanitize_value_no_semicolon() {
-    assert_eq!(sanitize_value("hello".to_string()), "hello");
-    assert_eq!(sanitize_value("foo=bar".to_string()), "foo=bar");
-    assert_eq!(sanitize_value(String::new()), "");
-}
-
-#[test]
-fn sanitize_value_trailing_semicolon_is_escaped() {
-    assert_eq!(sanitize_value("hello;".to_string()), "hello\\;");
-    assert_eq!(sanitize_value(";".to_string()), "\\;");
-}
-
-#[test]
-fn sanitize_value_semicolon_in_middle_unchanged() {
-    assert_eq!(sanitize_value("hel;lo".to_string()), "hel;lo");
-    assert_eq!(sanitize_value("a;b;c".to_string()), "a;b;c");
-}
-
 // ── push_quoted_arg ───────────────────────────────────────────────────────
 // `push_quoted_arg` always single-quotes (`util::quote_shell_arg`); it does not read the
 // SHELL env var, so these tests need no env setup or serialisation.
