@@ -5,6 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.0] - 2026-12-18
+
+### 🚀 Features
+
+- Export information as env vars to children commands (preview and interactive) (#1200)
+- [**breaking**] Rainbow matches (#1227)
+- Add nix packages (#1235)
+- Add more fzf flags (#1240)
+- [**breaking**] Carry metadata around events to validate them at dispatch time (#1247)
+
+### 🐛 Bug Fixes
+
+- Multiline+wrapping breaks highlight-line and tabstop
+- [**breaking**] Restore no-op flags margin, no-clear and no-clear-start (#1220)
+- Ensure that the user connecting to the listening socket is the sa… (#1224)
+- *(ci)* Run Nix shell tests with interactive Bash and gate PRs (#1248)
+- *(windows)* Replace the pipe instance when a listener connect fails (#1252)
+- Keep the selection across reloads with --no-clear-if-empty (#1249)
+- *(listen)* Check that the listener belongs to the current user in --remote (#1251)
+- Another batch of fixes before release (#1254)
+
+### 📚 Documentation
+
+- Add nix packages to the README (#1237)
+- Add migration guide
+- Remove BREAKING_CHANGES.md
+- Create FUNDING.yml
+
+### ⚡ Performance
+
+- [**breaking**] Highlight only visible items and swap whole item list atomically (#1226)
+- A lot of improvements (#1238)
+
+### 🤖 CI
+
+- Use github's token for git-cliff's changelog generation
+
+### ⚙️ Miscellaneous Tasks
+
+- [**breaking**] Cleanup and lint everything. Removes sk-tmux (#1223)
+- [**breaking**] Make frizbee and image optional (#1232)
+- *(ci)* Make public API check run only on PRs and run it against the target branch (#1234)
+- Update demo (#1236)
+- Add projections from github-next (#1241)
+- *(ci)* Move fuzzing to a nightly run (#1242)
+- *(ci)* Remove rustfmt from the matrix
+- Strengthen tests (#1243)
+
 ## [Unreleased]
 
 ### Breaking Changes
