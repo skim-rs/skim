@@ -67,7 +67,7 @@ fn tmux_via_skim_default_options() -> Result<()> {
     // The parent should have opened exactly one popup; the child must not loop back.
     assert!(cmd.starts_with("display-popup"));
     // Only the popup child should write output for the parent to decode.
-    assert!(cmd.contains("_SKIM_POPUP=tmux:output"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux:$$ exec"));
 
     Ok(())
 }
@@ -81,7 +81,7 @@ fn tmux_vanilla() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("_SKIM_POPUP=tmux:output"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux:$$ exec"));
     assert!(!cmd.contains("<"));
 
     Ok(())
@@ -223,7 +223,7 @@ fn popup_history_keeps_entries_added_before_the_child_starts() -> Result<()> {
     std::fs::write(
         tmux.tempdir.path().join("tmux"),
         format!(
-            "#!/bin/sh\nprintf '%s\\n' concurrent >> '{}'\nfor last do :; done\n_SKIM_POPUP=tmux:output exec sh -c \"$last\"\n",
+            "#!/bin/sh\nprintf '%s\\n' concurrent >> '{}'\nfor last do :; done\nexec sh -c \"$last\"\n",
             history.display(),
         ),
     )?;

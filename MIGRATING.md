@@ -66,7 +66,7 @@
   `--preview-label` and `--no-multi-line`** now do something (5.9 accepted them and ignored them).
   An invalid `--margin` value is now an error.
 - **`alt-z`** is bound to the new `toggle-zoom` action by default. Your own `--bind` for `alt-z` still has priority.
-- **`_SKIM_POPUP`** in the popup process is `tmux` or `zellij`, not `1`.
+- **`_SKIM_POPUP`** in the popup process holds the backend and process ID, for example `tmux:12345`, not `1`.
 - **`--normalize`:** a character that normalizes to nothing (such as a standalone combining mark) inside a match
   is no longer highlighted.
 - **`--listen`** accepts only clients that run as the same user. On Windows, Linux, Android, and BSDs (including macOS), `--remote` also checks the listener's owner before sending actions.

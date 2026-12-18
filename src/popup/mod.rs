@@ -79,8 +79,18 @@ impl SkimItem for SkimPopupOutput {
     }
 }
 
-/// Value of `$_SKIM_POPUP` inside a Zellij popup
 const ZELLIJ_POPUP: &str = "zellij";
+
+/// Whether this process was launched as the popup child, not from inside it.
+#[doc(hidden)]
+#[must_use]
+pub fn is_popup_child() -> bool {
+    std::env::var("_SKIM_POPUP").is_ok_and(|value| {
+        value.split_once(':').is_some_and(|(backend, pid)| {
+            matches!(backend, "tmux" | ZELLIJ_POPUP) && pid.parse::<u32>() == Ok(std::process::id())
+        })
+    })
+}
 
 /// Zooms the Zellij popup skim runs in to the whole tab, and back (`toggle-zoom`).
 ///
@@ -88,7 +98,7 @@ const ZELLIJ_POPUP: &str = "zellij";
 pub(crate) fn toggle_zoom(zoomed: &mut bool) {
     use std::process::{Command, Stdio};
 
-    if std::env::var("_SKIM_POPUP").as_deref() != Ok(ZELLIJ_POPUP) {
+    if !std::env::var("_SKIM_POPUP").is_ok_and(|value| value.split(':').next() == Some(ZELLIJ_POPUP)) {
         return;
     }
     let (Ok(pane), Ok(geometry)) = (std::env::var("ZELLIJ_PANE_ID"), std::env::var("_SKIM_POPUP_GEOMETRY")) else {
@@ -221,9 +231,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     // The multiplexer attaches the child's stdout to the popup, not to this process.
     let _ = write!(stripped_shell_cmd, " >{}", tmp_stdout.display());
 
-    debug!("build cmd {stripped_shell_cmd}");
-
-    // Run downstream sk in tmux
+    // Select the multiplexer for the popup.
     let (mut popup, multiplexer): (Box<dyn SkimPopup>, _) = if zellij::is_available() {
         (ZellijPopup::from_options(opts), ZELLIJ_POPUP)
     } else if tmux::is_available() {
@@ -238,8 +246,9 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
             popup.add_env(&name, &value);
         }
     }
-    popup.add_env("_SKIM_POPUP", &format!("{multiplexer}:output"));
-
+    // exec keeps the shell's PID so only this sk process writes protocol output.
+    let stripped_shell_cmd = format!("_SKIM_POPUP={multiplexer}:$$ exec{stripped_shell_cmd}");
+    debug!("build cmd {stripped_shell_cmd}");
     let status = popup
         .run_and_wait(&stripped_shell_cmd)
         .unwrap_or_else(|e| panic!("Popup invocation of {stripped_shell_cmd} failed with {e}"));

@@ -27,8 +27,12 @@ fn sk_bin() -> &'static str {
 /// Returns `(exit_code, stdout, stderr)`.
 fn run_sk_argv(pipe_input: &str, argv: &[&str], envs: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let mut cmd = Command::new(sk_bin());
-    cmd.args(argv)
-        .env_remove("SKIM_DEFAULT_OPTIONS")
+    cmd.args(argv);
+    run_sk_command(cmd, pipe_input, envs)
+}
+
+fn run_sk_command(mut cmd: Command, pipe_input: &str, envs: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    cmd.env_remove("SKIM_DEFAULT_OPTIONS")
         .env_remove("SKIM_DEFAULT_COMMAND")
         .env_remove("SKIM_OPTIONS_FILE")
         .env_remove("SKIM_LOG")
@@ -319,27 +323,33 @@ fn select_1_with_output_format() {
 
 #[test]
 fn inherited_popup_backend_keeps_normal_output() {
-    for backend in ["tmux", "zellij"] {
-        let (code, stdout, stderr) = run_sk_argv("foo", &["--filter", "foo"], &[("_SKIM_POPUP", backend)]);
+    for marker in ["tmux", "zellij", "tmux:0", "zellij:0"] {
+        let (code, stdout, stderr) = run_sk_argv("foo", &["--filter", "foo"], &[("_SKIM_POPUP", marker)]);
         assert_eq!(code, Some(0), "{stderr}");
         assert_eq!(stdout, "foo\n");
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn popup_child_logs_do_not_change_protocol_stdout() {
+    let run_popup_child = |argv: &[&str], envs: &[(&str, &str)]| {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "_SKIM_POPUP=tmux:$$ exec \"$@\"", "sh", sk_bin()])
+            .args(argv);
+        run_sk_command(cmd, "foo", envs)
+    };
     let argv = ["--filter", "foo"];
-    let env = ("_SKIM_POPUP", "tmux:output");
-    let (code, quiet, stderr) = run_sk_argv("foo", &argv, &[env]);
+    let (code, quiet, stderr) = run_popup_child(&argv, &[]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(quiet.starts_with("3:foo"));
-    let (code, logged, stderr) = run_sk_argv("foo", &argv, &[env, ("SKIM_LOG", "debug")]);
+    let (code, logged, stderr) = run_popup_child(&argv, &[("SKIM_LOG", "debug")]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stderr.contains("result:"));
     assert_eq!(logged, quiet);
 
     let argv = ["--select-1", "--query", "foo"];
-    let (code, stdout, stderr) = run_sk_argv("foo", &argv, &[env, ("SKIM_LOG", "debug")]);
+    let (code, stdout, stderr) = run_popup_child(&argv, &[("SKIM_LOG", "debug")]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.starts_with("3:foo"));
     assert!(stderr.is_empty(), "{stderr}");
