@@ -181,7 +181,6 @@ complete -c sk -s 0 -l exit-0 -d 'Do not enter the TUI if the query passed in -q
 complete -c sk -l sync -d 'Synchronous search for multi-staged filtering'
 complete -c sk -l shell-bindings -d 'Generate shell key bindings - only for bash, zsh and fish'
 complete -c sk -l man -d 'Generate man page and output it to stdout'
-complete -c sk -l __popup-protocol
 complete -c sk -s x -l extended
 complete -c sk -l filepath-word
 complete -c sk -l no-bold

@@ -202,7 +202,7 @@ impl BinOptions {
     #[must_use]
     pub fn from_opts(opts: &SkimOptions) -> Self {
         Self {
-            popup_protocol: opts.popup_protocol,
+            popup_protocol: false,
             print_query: opts.print_query,
             print_cmd: opts.print_cmd,
             print_score: opts.print_score,
@@ -214,6 +214,13 @@ impl BinOptions {
             delimiter: opts.delimiter.clone(),
             replstr: opts.replstr.clone(),
         }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_popup_protocol(mut self, enabled: bool) -> Self {
+        self.popup_protocol = enabled;
+        self
     }
 }
 

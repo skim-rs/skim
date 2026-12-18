@@ -81,7 +81,7 @@ fn tmux_vanilla() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--__popup-protocol"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux"));
     assert!(!cmd.contains("<"));
 
     Ok(())

@@ -1070,11 +1070,6 @@ pub struct SkimOptions {
     #[cfg_attr(feature = "cli", arg(long, verbatim_doc_comment, help_heading = "Display", default_missing_value = "center,50%", num_args=0.., alias = "tmux"))]
     pub popup: Option<String>,
 
-    #[doc(hidden)]
-    #[cfg_attr(feature = "cli", arg(long = "__popup-protocol", hide = true))]
-    #[builder(setter(skip))]
-    pub popup_protocol: bool,
-
     /// Name of the popup pane (Zellij) / title of the popup (tmux)
     ///
     /// Only used with `--popup`. Defaults to `skim` in Zellij; tmux popups get no title
@@ -1349,7 +1344,6 @@ impl Default for SkimOptions {
             pre_select_file: Default::default(),
             filter: Default::default(),
             popup: Default::default(),
-            popup_protocol: false,
             log_file: Default::default(),
             extended: Default::default(),
             literal: Default::default(),

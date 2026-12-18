@@ -215,10 +215,10 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
         }
         push_quoted_arg(&mut stripped_shell_cmd, &arg);
     }
-    stripped_shell_cmd.push_str(" --__popup-protocol");
     if has_piped_input {
         let _ = write!(stripped_shell_cmd, " <{}", tmp_stdin.display());
     }
+    // The multiplexer attaches the child's stdout to the popup, not to this process.
     let _ = write!(stripped_shell_cmd, " >{}", tmp_stdout.display());
 
     debug!("build cmd {stripped_shell_cmd}");

@@ -12,8 +12,7 @@ fn popup_round_trip_keeps_accept_key_command_and_item_score() {
     ] {
         let mut opts = SkimOptions::default();
         opts.output_format = Some("custom".into());
-        opts.popup_protocol = true;
-        let protocol = crate::output::BinOptions::from_opts(&opts);
+        let protocol = crate::output::BinOptions::from_opts(&opts).with_popup_protocol(true);
         let output = SkimOutput {
             final_event: Event::Action(Action::Accept(key.map(str::to_owned))),
             is_abort: false,
