@@ -348,11 +348,11 @@ impl App {
             reader_threads = 1;
         }
         if let Some(threads) = options.threads {
+            let available = NUM_THREADS.saturating_sub(reader_threads).max(1);
             matcher_threads = if threads == 0 {
-                // All threads the reader pool does not use.
-                NUM_THREADS.saturating_sub(reader_threads).max(1)
+                available
             } else {
-                usize::from(threads)
+                usize::from(threads).min(available)
             };
         }
         if options.flags.contains(&crate::options::FeatureFlag::SingleMatcher) {
@@ -489,15 +489,13 @@ impl App {
     /// updating the tracked item. Used by [`Self::on_selection_changed`].
     fn take_focus_event(&mut self) -> Option<Event> {
         let focused = self.item_list.selected();
-        let pooled = |m: &MatchedItem| {
-            m.downcast_item::<DefaultSkimItem>()
-                .is_some_and(DefaultSkimItem::is_pooled)
-        };
         let same = match (&self.last_focused, &focused) {
-            // Resolving the same packed line twice gives two different Arc handles.
-            (Some(a), Some(b)) if pooled(a) && pooled(b) => a == b,
-            // A reload can replace a custom item with one of equal text and index.
-            (Some(a), Some(b)) => Arc::ptr_eq(&a.item, &b.item),
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(&a.item, &b.item)
+                    || a.downcast_item::<DefaultSkimItem>()
+                        .zip(b.downcast_item::<DefaultSkimItem>())
+                        .is_some_and(|(a, b)| a.same_pooled_row(b))
+            }
             (a, b) => a.is_none() && b.is_none(),
         };
         if same {

@@ -60,15 +60,16 @@
 
 - **Default build:** `--algo frizbee` and `--image` are removed from the default build. Build with
   `--features frizbee` and/or `--features image` to keep them.
-- **`sk-tmux`** is removed. Use `sk --tmux`.
+- **`sk-tmux`** is removed. Use `sk --tmux`. The Vim plugin now opens a popup (tmux 3.3 or later), not a split pane. Use native `tmux` layout strings such as `bottom,40%` instead of custom `sk-tmux` command-line flags.
+- **`--threads`** sets the matcher thread count. Skim caps it at the number of threads the reader does not use (the count selected by `--threads=0`).
 - **`--margin`, `--no-clear`, `--no-clear-start`, `--no-color`, `--phony`, `--literal`, `--scroll-off`, `--ghost`,
   `--preview-label` and `--no-multi-line`** now do something (5.9 accepted them and ignored them).
   An invalid `--margin` value is now an error.
 - **`alt-z`** is bound to the new `toggle-zoom` action by default. Your own `--bind` for `alt-z` still has priority.
-- **`_SKIM_POPUP`** in the popup process is `tmux` or `zellij`, not `1`.
+- **`_SKIM_POPUP`** in the popup process holds the backend and process ID, for example `tmux:12345`, not `1`.
 - **`--normalize`:** a character that normalizes to nothing (such as a standalone combining mark) inside a match
   is no longer highlighted.
-- **`--listen`** accepts only clients that run as the same user.
+- **`--listen`** accepts only clients that run as the same user. On Windows, Linux, Android, and BSDs (including macOS), `--remote` also checks the listener's owner before sending actions.
 - **Child commands** (`--preview`, `execute`, `reload`) now get `SKIM_*` and `FZF_*` state variables. Values
   inherited from an outer skim or fzf are removed. See ENVIRONMENT VARIABLES in `man sk`.
 - **`--print-current`** strips ANSI codes from the current item, like the other output. Use `--no-strip-ansi`

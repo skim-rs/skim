@@ -54,6 +54,8 @@ impl std::fmt::Debug for ItemText {
 /// Store the UTF-8 bytes together and one end offset per line.
 #[derive(Clone, Default)]
 pub(crate) struct TextPage {
+    // Copy-on-write preserves the identity of rows already on the page.
+    identity: Arc<()>,
     text: String,
     ends: Vec<u32>,
 }
@@ -70,7 +72,11 @@ impl TextPage {
             text.push_str(line);
             ends.push(u32::try_from(text.len()).expect("reader chunk fits in u32"));
         }
-        Self { text, ends }
+        Self {
+            text,
+            ends,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -135,9 +141,9 @@ pub struct DefaultSkimItemMetadata {
 }
 
 impl DefaultSkimItem {
-    /// Whether this is a plain row of a packed page; its text and index identify it fully.
-    pub(crate) fn is_pooled(&self) -> bool {
-        matches!(self.text, ItemText::Pooled(..))
+    pub(crate) fn same_pooled_row(&self, other: &Self) -> bool {
+        matches!((&self.text, &other.text), (ItemText::Pooled(a, i), ItemText::Pooled(b, j))
+            if i == j && Arc::ptr_eq(&a.identity, &b.identity))
     }
 
     /// Create a new `DefaultSkimItem` from text

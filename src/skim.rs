@@ -579,15 +579,11 @@ where
             return false;
         }
 
-        // Deal with read-0 / select-1
-        let min_items_before_enter = if app.options.exit_0 {
-            1
-        } else if app.options.select_1 {
+        // Two matches rule out both automatic exits; one only rules out exit-0.
+        let min_items_before_enter = if app.options.select_1 {
             2
-        } else if app.options.sync {
-            usize::MAX
         } else {
-            0
+            usize::from(app.options.exit_0)
         };
         if min_items_before_enter > 0 || app.options.sync {
             trace!(
@@ -604,7 +600,7 @@ where
             let matched = loop {
                 let stopped = app.matcher_control.stopped();
                 let matched = previous_matches + app.matcher_control.get_num_matched();
-                if matched >= min_items_before_enter {
+                if !app.options.sync && matched >= min_items_before_enter {
                     break matched;
                 }
                 if stopped {
@@ -621,7 +617,7 @@ where
                 std::thread::sleep(Duration::from_millis(1));
             };
             trace!("checking for matched item count before entering: {matched}/{min_items_before_enter}");
-            if matched == min_items_before_enter - 1 {
+            if (app.options.exit_0 && matched == 0) || (app.options.select_1 && matched == 1) {
                 if let Some(processed) = app.item_list.take_processed() {
                     app.item_list.apply_processed(processed);
                 }

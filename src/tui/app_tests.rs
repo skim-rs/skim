@@ -2697,11 +2697,27 @@ fn from_options_threads_sets_matcher_pool_size() {
     let mut options = SkimOptions::default();
     options.threads = Some(3);
     let app = App::from_options(options, Arc::default(), String::new());
-    assert_eq!(app.matcher_pool.num_threads(), 3);
+    let available = NUM_THREADS.saturating_sub(app.reader_pool.num_threads()).max(1);
+    assert_eq!(app.matcher_pool.num_threads(), 3.min(available));
     assert_eq!(
         app.reader_pool.num_threads(),
         thread_pool::partition_threads(*NUM_THREADS).0
     );
+}
+
+#[test]
+fn from_options_caps_threads_at_the_zero_thread_budget() {
+    for flags in [vec![], vec![crate::options::FeatureFlag::SingleReader]] {
+        let count = |threads| {
+            let mut options = SkimOptions::default();
+            options.threads = Some(threads);
+            options.flags.clone_from(&flags);
+            App::from_options(options, Arc::default(), String::new())
+                .matcher_pool
+                .num_threads()
+        };
+        assert_eq!(count(u16::MAX), count(0));
+    }
 }
 
 #[test]
@@ -2926,6 +2942,34 @@ fn run_preview_command_with_position_neg_and_percent() {
     // h_scroll = cols(40) - 4 = 36, plus h_offset = cols(40) - 2 = 38 → 74.
     assert_eq!(app.preview.scroll_x, 74);
     app.preview.kill();
+}
+
+#[test]
+fn focus_event_tracks_packed_row_identity() {
+    let mut app = App::from_options(SkimOptions::default(), Arc::default(), String::new());
+    let batch = |text| crate::SkimItemBatch::plain(crate::helper::item::TextPage::from_lines([text].into_iter(), 1));
+    let show_results = |app: &mut App| {
+        app.restart_matcher(true);
+        app.item_list.apply_processed(app.item_list.take_processed().unwrap());
+    };
+    app.item_pool.append_batch(&batch("a"));
+    show_results(&mut app);
+    assert!(app.take_focus_event().is_some());
+    assert!(app.take_focus_event().is_none());
+
+    app.item_pool.append_batch(&batch("b"));
+    show_results(&mut app);
+    assert!(app.take_focus_event().is_none(), "appending must preserve row identity");
+
+    let old = app.item_pool.clear_pages();
+    app.item_list.detach_from_pool(&app.item_pool, old);
+    assert!(app.take_focus_event().is_none(), "the old row is still on display");
+    app.item_pool.append_batch(&batch("a"));
+    show_results(&mut app);
+    assert!(
+        app.take_focus_event().is_some(),
+        "a reload replaces the row even if its text is the same"
+    );
 }
 
 #[test]

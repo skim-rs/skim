@@ -79,8 +79,18 @@ impl SkimItem for SkimPopupOutput {
     }
 }
 
-/// Value of `$_SKIM_POPUP` inside a Zellij popup
 const ZELLIJ_POPUP: &str = "zellij";
+
+/// Whether this process was launched as the popup child, not from inside it.
+#[doc(hidden)]
+#[must_use]
+pub fn is_popup_child() -> bool {
+    std::env::var("_SKIM_POPUP").is_ok_and(|value| {
+        value.split_once(':').is_some_and(|(backend, pid)| {
+            matches!(backend, "tmux" | ZELLIJ_POPUP) && pid.parse::<u32>() == Ok(std::process::id())
+        })
+    })
+}
 
 /// Zooms the Zellij popup skim runs in to the whole tab, and back (`toggle-zoom`).
 ///
@@ -88,7 +98,7 @@ const ZELLIJ_POPUP: &str = "zellij";
 pub(crate) fn toggle_zoom(zoomed: &mut bool) {
     use std::process::{Command, Stdio};
 
-    if std::env::var("_SKIM_POPUP").as_deref() != Ok(ZELLIJ_POPUP) {
+    if !std::env::var("_SKIM_POPUP").is_ok_and(|value| value.split(':').next() == Some(ZELLIJ_POPUP)) {
         return;
     }
     let (Ok(pane), Ok(geometry)) = (std::env::var("ZELLIJ_PANE_ID"), std::env::var("_SKIM_POPUP_GEOMETRY")) else {
@@ -196,7 +206,6 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     // Build args to send to downstream sk invocation
     let mut stripped_shell_cmd = String::new();
     let mut prev_is_popup = false;
-    let mut prev_is_output_format_flag = false;
     // We keep argv[0] to use in the popup's command
     for arg in std::env::args() {
         debug!("Got arg {arg}");
@@ -205,45 +214,24 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
             if !arg.starts_with('-') {
                 continue;
             }
-        } else if prev_is_output_format_flag {
-            prev_is_output_format_flag = false;
-            continue;
         }
         if arg == "--tmux" || arg == "--popup" {
             debug!("Found popup arg, skipping this and the next");
             prev_is_popup = true;
             continue;
-        } else if arg.starts_with("--tmux") || arg.starts_with("--popup") {
+        } else if arg.starts_with("--tmux=") || arg.starts_with("--popup=") {
             debug!("Found equal popup arg, skipping");
-            continue;
-        } else if arg == "--print-cmd" {
-            debug!("Found print cmd arg, skipping");
-            continue;
-        } else if arg == "--output-format" {
-            debug!("Found output format arg, skipping this and the next");
-            prev_is_output_format_flag = true;
-            continue;
-        } else if arg.starts_with("--output-format") {
-            debug!("Found equal output format arg, skipping");
             continue;
         }
         push_quoted_arg(&mut stripped_shell_cmd, &arg);
     }
-    // Always add all --print-xxx flags to the child sk command so that the output
-    // is fully structured and can be parsed unconditionally below, regardless of
-    // which flags the user originally passed.
-    for flag in &["--print-query", "--print-header", "--print-current", "--print-score"] {
-        let _ = write!(stripped_shell_cmd, " {flag}");
-    }
-
     if has_piped_input {
         let _ = write!(stripped_shell_cmd, " <{}", tmp_stdin.display());
     }
+    // The multiplexer attaches the child's stdout to the popup, not to this process.
     let _ = write!(stripped_shell_cmd, " >{}", tmp_stdout.display());
 
-    debug!("build cmd {stripped_shell_cmd}");
-
-    // Run downstream sk in tmux
+    // Select the multiplexer for the popup.
     let (mut popup, multiplexer): (Box<dyn SkimPopup>, _) = if zellij::is_available() {
         (ZellijPopup::from_options(opts), ZELLIJ_POPUP)
     } else if tmux::is_available() {
@@ -254,13 +242,13 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
 
     for (name, value) in std::env::vars() {
         if name.starts_with("SKIM") || name == "PATH" || name.starts_with("RUST") {
-            let value = sanitize_value(value);
             debug!("adding {name} = {value} to the command's env");
             popup.add_env(&name, &value);
         }
     }
-    popup.add_env("_SKIM_POPUP", multiplexer);
-
+    // exec keeps the shell's PID so only this sk process writes protocol output.
+    let stripped_shell_cmd = format!("_SKIM_POPUP={multiplexer}:$$ exec{stripped_shell_cmd}");
+    debug!("build cmd {stripped_shell_cmd}");
     let status = popup
         .run_and_wait(&stripped_shell_cmd)
         .unwrap_or_else(|e| panic!("Popup invocation of {stripped_shell_cmd} failed with {e}"));
@@ -268,74 +256,62 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     // Signal the stdin thread to stop and wait for it to exit
     stop_reading.store(true, Ordering::Relaxed);
 
-    let output_ending = if opts.print0 { "\0" } else { "\n" };
-    let mut stdout_bytes = std::fs::read_to_string(tmp_stdout).unwrap_or_default();
-    stdout_bytes.pop();
-    let mut stdout = stdout_bytes.split(output_ending);
-    drop(temp_dir);
-
-    debug!("popup stdout: {stdout:?}");
-
-    // The child sk process always runs with --print-query, --print-cmd, --print-header,
-    // and --print-score, so we always read those lines unconditionally.
-    let query_str = if status.success() {
-        stdout.next().unwrap_or_default()
-    } else {
-        ""
-    };
-
-    let header = if status.success() {
-        stdout.next().unwrap_or_default()
-    } else {
-        ""
-    }
-    .to_string();
-
-    let current: Option<MatchedItem> = if status.success() {
-        let line = stdout.next().unwrap_or_default();
-        if line.is_empty() {
-            None
-        } else {
-            Some(MatchedItem::new(
-                Arc::new(SkimPopupOutput { line: line.to_string() }),
-                0,
-                0,
-            ))
-        }
-    } else {
-        None
-    };
-
-    let mut output_lines: Vec<MatchedItem> = vec![];
-    while let Some(line) = stdout.next() {
-        debug!("Adding output line: {line}");
-        // --print-score is always enabled in the child, so every item is followed by its score.
-        let score: i32 = stdout.next().unwrap_or_default().parse().unwrap_or_default();
-        let item = MatchedItem::new(Arc::new(SkimPopupOutput { line: line.to_string() }), 0, score);
-        output_lines.push(item);
-    }
-
     let is_abort = !status.success();
-    let final_event = if is_abort {
-        Event::Action(Action::Abort)
-    } else {
-        Event::Action(Action::Accept(None))
-    };
+    let output = std::fs::read_to_string(tmp_stdout).unwrap_or_default();
+    parse_output(&output, is_abort).or_else(|| {
+        is_abort.then(|| SkimOutput {
+            final_event: Event::Action(Action::Abort),
+            is_abort,
+            final_key: KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
+            query: String::new(),
+            cmd: String::new(),
+            selected_items: Vec::new(),
+            current: None,
+            header: String::new(),
+        })
+    })
+}
 
-    let skim_output = SkimOutput {
-        final_event,
+fn take_record<'a>(input: &mut &'a str) -> Option<&'a str> {
+    let (len, rest) = input.split_once(':')?;
+    let len = len.parse().ok()?;
+    let (record, rest) = rest.split_at_checked(len)?;
+    *input = rest;
+    Some(record)
+}
+
+fn parse_output(mut input: &str, is_abort: bool) -> Option<SkimOutput> {
+    let item = |line: &str, score| MatchedItem::new(Arc::new(SkimPopupOutput { line: line.to_owned() }), 0, score);
+    let query = take_record(&mut input)?.to_owned();
+    let cmd = take_record(&mut input)?.to_owned();
+    let header = take_record(&mut input)?.to_owned();
+    let current = take_record(&mut input)?;
+    let current = (!current.is_empty()).then(|| item(current, 0));
+    let accept = match take_record(&mut input)? {
+        "0" => None,
+        "1" => Some(take_record(&mut input)?.to_owned()),
+        _ => return None,
+    };
+    let mut selected_items = Vec::new();
+    while !input.is_empty() {
+        let line = take_record(&mut input)?;
+        let score = take_record(&mut input)?.parse().ok()?;
+        selected_items.push(item(line, score));
+    }
+    Some(SkimOutput {
+        final_event: Event::Action(if is_abort {
+            Action::Abort
+        } else {
+            Action::Accept(accept)
+        }),
         is_abort,
         final_key: KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
-        // Note: In poup mode, the actual final key is not available since skim runs in a separate
-        // popup process. Only the output text is captured. Use --expect with --bind to capture
-        // specific accept keys in the output if needed.
-        query: query_str.to_string(),
-        cmd: opts.cmd.clone().unwrap_or_default(),
-        selected_items: output_lines,
+        query,
+        cmd,
+        selected_items,
         current,
         header,
-    };
-    Some(skim_output)
+    })
 }
 
 fn push_quoted_arg(args_str: &mut String, arg: &str) {
@@ -372,16 +348,6 @@ fn on_path_in(path: Option<&std::ffi::OsStr>, bin: &str) -> bool {
             p.is_file() && access(&p, AccessFlags::X_OK).is_ok()
         })
     })
-}
-
-fn sanitize_value(value: String) -> String {
-    if !value.ends_with(';') {
-        return value;
-    }
-
-    let mut value = value.clone();
-    value.replace_range(value.len() - 1.., "\\;");
-    value
 }
 
 #[cfg(test)]

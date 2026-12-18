@@ -91,7 +91,12 @@ impl SkimPopup for TmuxPopup {
     }
 
     fn add_env(&mut self, key: &str, value: &str) {
-        self.cmd.args(["-e", &format!("{key}={value}")]);
+        // tmux treats a trailing semicolon as a command separator.
+        let env = match value.strip_suffix(';') {
+            Some(value) => format!("{key}={value}\\;"),
+            None => format!("{key}={value}"),
+        };
+        self.cmd.args(["-e", &env]);
     }
 
     fn run_and_wait(&mut self, command: &str) -> std::io::Result<ExitStatus> {

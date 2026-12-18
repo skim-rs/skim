@@ -121,7 +121,6 @@ endfunction
 
 let s:layout_keys = ['window', 'tmux', 'up', 'down', 'left', 'right']
 let s:skim_rs = s:base_dir.'/bin/sk'
-let s:skim_tmux = s:base_dir.'/bin/sk-tmux'
 
 let s:cpo_save = &cpo
 set cpo&vim
@@ -151,7 +150,7 @@ function! skim#exec()
 endfunction
 
 function! s:tmux_enabled()
-  if has('gui_running') || !exists('$TMUX')
+  if has('gui_running') || empty($TMUX)
     return 0
   endif
 
@@ -159,17 +158,9 @@ function! s:tmux_enabled()
     return s:tmux
   endif
 
-  let s:tmux = 0
-  if !executable(s:skim_tmux)
-    if executable('sk-tmux')
-      let s:skim_tmux = 'sk-tmux'
-    else
-      return 0
-    endif
-  endif
-
   let output = system('tmux -V')
-  let s:tmux = !v:shell_error && output >= 'tmux 1.7'
+  let parts = matchlist(output, '^tmux \(\d\+\)\.\(\d\+\)')
+  let s:tmux = !v:shell_error && !empty(parts) && (parts[1] > 3 || parts[1] == 3 && parts[2] >= 3)
   return s:tmux
 endfunction
 
@@ -416,7 +407,8 @@ try
   elseif use_term
     let optstr .= ' --no-height'
   endif
-  let command = prefix.(use_tmux ? s:skim_tmux(dict) : skim_exec).' '.optstr.' > '.temps.result
+  " An explicit tmux layout must take priority over an outer Zellij session.
+  let command = prefix.(use_tmux ? 'env -u ZELLIJ ' : '').skim_exec.(use_tmux ? s:tmux_options(dict) : '').' '.optstr.' > '.temps.result
 
   if use_term
     return s:execute_term(dict, command, temps)
@@ -440,24 +432,30 @@ function! s:present(dict, ...)
   return 0
 endfunction
 
-function! s:skim_tmux(dict)
-  let size = get(a:dict, 'tmux', '')
-  if empty(size)
-    for o in ['up', 'down', 'left', 'right']
-      if s:present(a:dict, o)
-        let spec = a:dict[o]
-        if (o == 'up' || o == 'down') && spec[0] == '~'
-          let size = '-'.o[0].s:calc_size(&lines, spec, a:dict)
-        else
-          " Legacy boolean option
-          let size = '-'.o[0].(spec == 1 ? '' : substitute(spec, '^\~', '', ''))
+function! s:tmux_options(dict)
+  let spec = get(a:dict, 'tmux', '')
+  if empty(spec) || spec is 1
+    let spec = '-d'
+    for [key, side] in [['up', 'u'], ['down', 'd'], ['left', 'l'], ['right', 'r']]
+      if s:present(a:dict, key)
+        let size = a:dict[key]
+        if (key == 'up' || key == 'down') && size[0] == '~'
+          let size = s:calc_size(&lines, size, a:dict)
         endif
+        let spec = '-'.side.(size is 1 ? '' : substitute(size, '^\~', '', ''))
         break
       endif
     endfor
   endif
-  return printf('LINES=%d COLUMNS=%d %s %s %s --',
-    \ &lines, &columns, skim#shellescape(s:skim_tmux), size, (has_key(a:dict, 'source') ? '' : '-'))
+  " Translate the old wrapper's common layout flags. Native layout strings pass through.
+  let legacy = matchlist(spec, '^-[pudlr]\s*\([0-9%,]*\)$')
+  if !empty(legacy)
+    let direction = {'p': 'center', 'u': 'top', 'd': 'bottom', 'l': 'left', 'r': 'right'}[spec[1]]
+    let spec = direction.','.get(legacy, 1, '50%')
+    let spec = substitute(spec, ',$', ',50%', '')
+  endif
+  let stdin = has_key(a:dict, 'source') ? '' : ' < /dev/tty'
+  return ' --tmux='.skim#shellescape(spec).' --no-height'.stdin
 endfunction
 
 function! s:splittable(dict)

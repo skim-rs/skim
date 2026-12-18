@@ -240,6 +240,30 @@ fn wrapped_item_renders_expanded_tabs_without_clipping() {
 }
 
 #[test]
+fn wrapped_multiline_skip_preserves_ansi_color_on_the_next_line() {
+    let theme = ColorTheme::default();
+    let mut renderer = renderer(&theme);
+    renderer.wrap = true;
+    renderer.multiline = Some("<>");
+    let item = crate::helper::item::DefaultSkimItem::new(
+        "é1234567<>\x1b[31muvwxyzABCDE\x1b[0m<>end",
+        true,
+        &[],
+        &[],
+        &regex::Regex::new(" ").unwrap(),
+    );
+    let item = MatchedItem::new(Arc::new(item), 0, 0);
+    let mut out = Vec::new();
+    assert_eq!(renderer.render_item(&item, None, false, false, 2, 1, 0, &mut out), 1);
+
+    let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+    List::new(out).render(buf.area, &mut buf);
+    let text: String = (0..8).map(|x| buf.cell((x, 0)).unwrap().symbol()).collect();
+    assert_eq!(text, "  uvwxyz");
+    assert_eq!(buf.cell((2, 0)).unwrap().fg, Color::Red);
+}
+
+#[test]
 fn highlight_line_fills_padding_on_all_wrapped_rows_only_when_current() {
     let theme = ColorTheme {
         current: Style::default().bg(Color::Blue),
@@ -253,7 +277,7 @@ fn highlight_line_fills_padding_on_all_wrapped_rows_only_when_current() {
             renderer.highlight_line = highlight_line;
             for is_current in [false, true] {
                 let text = if wrap { "abcdefghijk" } else { "abc" };
-                let item = renderer.list_item_from_spans(vec![Span::raw(text)], is_current);
+                let item = ratatui::widgets::ListItem::new(renderer.text_from_spans(vec![Span::raw(text)], is_current));
                 let height = if wrap { 2 } else { 1 };
                 let mut buf = Buffer::empty(Rect::new(0, 0, 8, height));
                 List::new(vec![item]).render(buf.area, &mut buf);

@@ -87,7 +87,10 @@ pub mod field;
 pub mod fuzzy_matcher;
 pub mod helper;
 #[cfg(feature = "listen")]
-pub mod ipc;
+mod ipc;
+#[cfg(feature = "listen")]
+#[doc(hidden)]
+pub use ipc::connect as ipc_connect;
 pub mod item;
 pub mod match_range;
 pub mod matcher;
