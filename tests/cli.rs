@@ -318,6 +318,15 @@ fn select_1_with_output_format() {
 }
 
 #[test]
+fn inherited_popup_backend_keeps_normal_output() {
+    for backend in ["tmux", "zellij"] {
+        let (code, stdout, stderr) = run_sk_argv("foo", &["--filter", "foo"], &[("_SKIM_POPUP", backend)]);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(stdout, "foo\n");
+    }
+}
+
+#[test]
 fn filter_mode_output_format_current_item_is_empty() {
     // `{}` expands to the *current* (highlighted) item, just like in previews.
     // Filter mode has no interactive cursor, so there is no current item and the

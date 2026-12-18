@@ -62,6 +62,18 @@ fn init_logger(opts: &SkimOptions) {
 
 //------------------------------------------------------------------------------
 fn main() -> Result<()> {
+    let popup_env = std::env::var("_SKIM_POPUP");
+    let popup_child = if let Some(backend @ ("tmux" | "zellij")) = popup_env
+        .as_deref()
+        .ok()
+        .and_then(|value| value.strip_suffix(":output"))
+    {
+        // SAFETY: this is before any threads start. Descendants inherit only the backend marker.
+        unsafe { std::env::set_var("_SKIM_POPUP", backend) };
+        true
+    } else {
+        false
+    };
     let mut opts = SkimOptions::from_env().unwrap_or_else(|e| {
         e.exit();
     });
@@ -106,7 +118,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    match sk_main(opts) {
+    match sk_main(opts, popup_child) {
         Ok(exit_code) => std::process::exit(exit_code),
         Err(err) => match err.downcast_ref::<clap::error::Error>() {
             Some(e) => e.exit(),
@@ -131,7 +143,7 @@ fn check_and_run_popup(_opts: &SkimOptions) -> Option<Option<SkimOutput>> {
     None
 }
 
-fn sk_main(mut opts: SkimOptions) -> Result<i32> {
+fn sk_main(mut opts: SkimOptions, popup_child: bool) -> Result<i32> {
     let reader_opts = SkimItemReaderOption::from_options(&opts);
     let cmd_collector = Rc::new(RefCell::new(SkimItemReader::new(reader_opts)));
     opts.cmd_collector = cmd_collector.clone() as Rc<RefCell<dyn CommandCollector>>;
@@ -144,7 +156,6 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
     let history_size = opts.history_size;
     let history_file = opts.history_file.clone();
     //------------------------------------------------------------------------------
-    let popup_child = matches!(std::env::var("_SKIM_POPUP").as_deref(), Ok("tmux" | "zellij"));
     let bin_options = BinOptions::from_opts(&opts).with_popup_protocol(popup_child);
 
     //------------------------------------------------------------------------------

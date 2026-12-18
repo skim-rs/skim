@@ -239,7 +239,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
             popup.add_env(&name, &value);
         }
     }
-    popup.add_env("_SKIM_POPUP", multiplexer);
+    popup.add_env("_SKIM_POPUP", &format!("{multiplexer}:output"));
 
     let status = popup
         .run_and_wait(&stripped_shell_cmd)

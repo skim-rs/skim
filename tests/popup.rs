@@ -66,8 +66,8 @@ fn tmux_via_skim_default_options() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     // The parent should have opened exactly one popup; the child must not loop back.
     assert!(cmd.starts_with("display-popup"));
-    // _SKIM_POPUP must be forwarded so the child knows it is already inside a popup
-    assert!(cmd.contains("_SKIM_POPUP=tmux"));
+    // Only the popup child should write output for the parent to decode.
+    assert!(cmd.contains("_SKIM_POPUP=tmux:output"));
 
     Ok(())
 }
@@ -81,7 +81,7 @@ fn tmux_vanilla() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("_SKIM_POPUP=tmux"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux:output"));
     assert!(!cmd.contains("<"));
 
     Ok(())
