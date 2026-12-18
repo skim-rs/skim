@@ -66,8 +66,8 @@ fn tmux_via_skim_default_options() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     // The parent should have opened exactly one popup; the child must not loop back.
     assert!(cmd.starts_with("display-popup"));
-    // _SKIM_POPUP must be forwarded so the child knows it is already inside a popup
-    assert!(cmd.contains("_SKIM_POPUP=tmux"));
+    // Only the popup child should write output for the parent to decode.
+    assert!(cmd.contains("_SKIM_POPUP=tmux:$$ exec"));
 
     Ok(())
 }
@@ -81,10 +81,7 @@ fn tmux_vanilla() -> Result<()> {
     let cmd = get_tmux_cmd(&outfile)?;
     assert!(cmd.starts_with("display-popup"));
     assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--print-query"));
-    assert!(cmd.contains("--print-header"));
-    assert!(cmd.contains("--print-current"));
-    assert!(cmd.contains("--print-score"));
+    assert!(cmd.contains("_SKIM_POPUP=tmux:$$ exec"));
     assert!(!cmd.contains("<"));
 
     Ok(())
@@ -118,34 +115,6 @@ fn tmux_border_label_is_a_popup_name_alias() -> Result<()> {
         args.windows(2).any(|pair| pair == ["-T", "Command history"]),
         "missing popup title: {cmd:?}"
     );
-
-    Ok(())
-}
-
-#[test]
-fn tmux_output_format() -> Result<()> {
-    let mut tmux = ZellijController::new()?;
-    let outfile = setup_tmux_mock(&tmux)?;
-    tmux.start_sk(
-        None,
-        &[
-            "--tmux",
-            "--output-format",
-            "output-format",
-            "--output-format=output-format",
-        ],
-    )?;
-    tmux.until(|_| Path::new(&outfile).exists())?;
-    let cmd = get_tmux_cmd(&outfile)?;
-    assert!(cmd.starts_with("display-popup"));
-    assert!(cmd.contains("-E"));
-    assert!(cmd.contains("--print-query"));
-    assert!(cmd.contains("--print-header"));
-    assert!(cmd.contains("--print-current"));
-    assert!(cmd.contains("--print-score"));
-    assert!(cmd.contains("--print-score"));
-    assert!(!cmd.contains("output-format"));
-    assert!(!cmd.contains("<"));
 
     Ok(())
 }
@@ -216,6 +185,60 @@ fn key_binding_popup_name_reaches_the_multiplexer() -> Result<()> {
         "popup name lost: {cmd:?}"
     );
 
+    Ok(())
+}
+
+#[test]
+fn popup_filter_formats_current_and_selected_matches() -> Result<()> {
+    let zellij = ZellijController::new()?;
+    let output = zellij.tempdir.path().join("filter-output");
+    let part = output.with_extension("part");
+    let history = zellij.tempdir.path().join("query-history");
+    let options = zellij.tempdir.path().join("options;");
+    std::fs::write(&options, format!("--history '{}'", history.display()))?;
+    let command = format!(
+        "printf 'foo\\nfood\\nbar\\n' | {}SKIM_OPTIONS_FILE='{}' {} --popup --filter foo --no-sort --output-format '{{}} {{+}}' > '{}' && mv '{}' '{}'",
+        common::SKIM_SHELL_ENV_CLEAR,
+        options.display(),
+        common::sk_sh(),
+        part.display(),
+        part.display(),
+        output.display(),
+    );
+    zellij.send_keys(&[Str(&command), Enter])?;
+    zellij.until(|_| output.exists())?;
+    assert_eq!(std::fs::read_to_string(output)?, "foo foo food\n");
+    assert_eq!(std::fs::read_to_string(history)?, "foo");
+    Ok(())
+}
+
+#[test]
+fn popup_history_keeps_entries_added_before_the_child_starts() -> Result<()> {
+    let tmux = ZellijController::new()?;
+    setup_tmux_mock(&tmux)?;
+    let history = tmux.tempdir.path().join("query-history");
+    let output = tmux.tempdir.path().join("filter-output");
+    let part = output.with_extension("part");
+    std::fs::write(&history, "old\n")?;
+    std::fs::write(
+        tmux.tempdir.path().join("tmux"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' concurrent >> '{}'\nfor last do :; done\nexec sh -c \"$last\"\n",
+            history.display(),
+        ),
+    )?;
+    let command = format!(
+        "printf 'foo\\n' | {}{} --popup --filter foo --history '{}' > '{}' && mv '{}' '{}'",
+        common::SKIM_SHELL_ENV_CLEAR,
+        common::sk_sh(),
+        history.display(),
+        part.display(),
+        part.display(),
+        output.display(),
+    );
+    tmux.send_keys(&[Str(&command), Enter])?;
+    tmux.until(|_| output.exists())?;
+    assert_eq!(std::fs::read_to_string(history)?, "old\nconcurrent\nfoo");
     Ok(())
 }
 

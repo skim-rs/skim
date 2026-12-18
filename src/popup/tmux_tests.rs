@@ -129,8 +129,10 @@ fn two_dimensional_size_top() {
 fn add_env_appends_e_flag() {
     let mut popup = TmuxPopup::build(&opts("center"));
     popup.add_env("FOO", "bar");
+    popup.add_env("BAR", "a;b;");
     let a = args(&popup);
-    assert!(a.windows(2).any(|w| w[0] == "-e" && w[1] == "FOO=bar"));
+    assert!(a.windows(2).any(|w| w == ["-e", "FOO=bar"]));
+    assert!(a.windows(2).any(|w| w == ["-e", "BAR=a;b\\;"]));
 }
 
 #[test]

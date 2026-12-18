@@ -129,6 +129,9 @@ jobs:
         run: >-
           nix shell --inputs-from . nixpkgs#bashInteractive nixpkgs#zsh nixpkgs#fish nixpkgs#nushell -c
           cargo nextest run --cargo-profile ci --locked --profile ci --test shell
+      - name: Run the Vim plugin smoke test
+        if: matrix.build == 'linux'
+        run: nix shell --inputs-from . nixpkgs#vim -c vim -Nu NONE -i NONE -n -es -V1 -S tests/vim.vim
       - name: Show leftover test processes (Windows)
         # Diagnoses Zellij sessions that stop rendering late in Windows runs: a dropped
         # session may leave its pane's processes alive.

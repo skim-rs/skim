@@ -20,9 +20,23 @@ use std::io::{BufReader, BufWriter, IsTerminal, Write};
 
 use skim::prelude::*;
 
+fn is_popup_child() -> bool {
+    #[cfg(unix)]
+    return skim::popup::is_popup_child();
+    #[cfg(not(unix))]
+    return false;
+}
+
 fn init_logger(opts: &SkimOptions) {
     let target = if let Some(ref log_file) = opts.log_file.as_ref().or(std::env::var("SKIM_LOG_FILE").ok().as_ref()) {
         env_logger::Target::Pipe(Box::new(File::create(log_file).expect("Failed to create log file")))
+    } else if is_popup_child() {
+        if opts.filter.is_some() {
+            env_logger::Target::Stderr
+        } else {
+            // Popup stdout carries results and stderr carries the TUI.
+            env_logger::Target::Pipe(Box::new(io::sink()))
+        }
     } else {
         env_logger::Target::Stdout
     };
@@ -88,7 +102,7 @@ fn main() -> Result<()> {
 
     #[cfg(feature = "listen")]
     if let Some(remote) = opts.remote {
-        let mut stream = skim::ipc::connect(&remote)?;
+        let mut stream = skim::ipc_connect(&remote)?;
         let mut action_chain = String::new();
         loop {
             action_chain.clear();
@@ -144,13 +158,16 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
     let history_size = opts.history_size;
     let history_file = opts.history_file.clone();
     //------------------------------------------------------------------------------
-    let bin_options = BinOptions::from_opts(&opts);
+    let popup_child = is_popup_child();
+    let bin_options = BinOptions::from_opts(&opts).with_popup_protocol(popup_child);
 
     //------------------------------------------------------------------------------
     // output
 
     let mut filtered = None;
-    let Some(result) = check_and_run_popup(&opts).unwrap_or_else(|| {
+    let popup_result = check_and_run_popup(&opts);
+    let opened_popup = popup_result.is_some();
+    let Some(result) = popup_result.unwrap_or_else(|| {
         // read from pipe or command
         let rx_item = if io::stdin().is_terminal() || (opts.interactive && opts.cmd.is_some()) {
             None
@@ -160,7 +177,8 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         };
         // A custom format can reference the entire selection with {+}.
         let write_matches = opts.filter.is_some() && opts.output_format.is_none();
-        let print_current = opts.print_current;
+        let popup_filter = popup_child && opts.filter.is_some();
+        let print_current = opts.print_current || popup_filter;
         let mut skim = Skim::run_until_exit(opts, rx_item).ok()?;
         if write_matches {
             filtered = Some(std::mem::take(&mut skim.app_mut().item_list));
@@ -170,6 +188,8 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
             output.current = (0..matches.len())
                 .filter_map(|pos| matches.get(pos))
                 .find(|item| !item.item.disabled());
+        } else if popup_filter {
+            output.current = output.selected_items.first().cloned();
         }
         Some(output)
     }) else {
@@ -195,6 +215,11 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         out.flush()?;
         empty
     };
+
+    // The popup child saves history from its own, more recent snapshot.
+    if opened_popup {
+        return Ok(i32::from(empty));
+    }
 
     //------------------------------------------------------------------------------
     // write the history with latest item

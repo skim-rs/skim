@@ -104,10 +104,11 @@ pub struct ItemList {
     pub(crate) direction: ListDirection,
     pub(crate) offset: usize,
     /// How many leading sub-lines of items[offset] have been scrolled off the top.
-    /// Only meaningful when multiline is active; always 0 otherwise.
+    /// Counts terminal rows when items wrap, and logical lines otherwise.
     sub_offset: usize,
     pub(crate) current: usize,
     pub(crate) height: u16,
+    container_width: usize,
     pub(crate) theme: std::sync::Arc<crate::theme::ColorTheme>,
     pub(crate) multi_select: bool,
     reserved: usize,
@@ -525,6 +526,27 @@ impl ItemList {
     /// When `--multiline` is active this is the number of sub-lines produced by
     /// splitting on the separator; otherwise every item is exactly 1 row.
     fn item_row_count(&self, index: usize) -> usize {
+        if self.wrap
+            && let Some(item) = self.get(index)
+        {
+            let range = self.highlights.get(&item.index);
+            let computed = range
+                .is_none()
+                .then(|| item.match_result().map(|result| result.matched_range));
+            let range = range.or(computed.as_ref()).and_then(Option::as_ref);
+            return ItemRenderer::new_for(self, self.container_width)
+                .render_item(
+                    &item,
+                    range,
+                    index == self.current,
+                    self.selection.contains(&item),
+                    0,
+                    usize::MAX,
+                    0,
+                    &mut Vec::new(),
+                )
+                .max(1);
+        }
         if let Some(sep) = self.multiline.as_deref()
             && let Some(item) = self.get(index)
         {
@@ -546,9 +568,9 @@ impl ItemList {
     /// Moves the top of the viewport down only as far as necessary.
     fn advance_to_fit(&self, available_rows: usize) -> (usize, usize) {
         if self.current == self.offset {
-            return (self.offset, self.sub_offset);
+            return (self.offset, if self.wrap { 0 } else { self.sub_offset });
         }
-        if self.multiline.is_none() {
+        if self.multiline.is_none() && !self.wrap {
             return (
                 self.offset
                     .max(self.current.saturating_sub(available_rows.saturating_sub(1))),
@@ -667,6 +689,7 @@ impl SkimWidget for ItemList {
             offset: Default::default(),
             sub_offset: 0,
             height: Default::default(),
+            container_width: 0,
             selector_icon: options.selector_icon.clone(),
             multi_select_icon: options.multi_select_icon.clone(),
             cycle: options.cycle,
@@ -704,6 +727,8 @@ impl SkimWidget for ItemList {
 
         this.height = inner_area.height;
         let available_rows = inner_area.height as usize;
+        let icon_width = this.selector_icon.chars().count() + this.multi_select_icon.chars().count();
+        this.container_width = usize::from(inner_area.width).saturating_sub(icon_width);
 
         // Clamp current to valid range after any item list replacement.
         if this.is_empty() {
@@ -734,6 +759,7 @@ impl SkimWidget for ItemList {
 
         let processed = this.take_processed();
         let items_updated = processed.is_some();
+        let mut replaced_detached_items = false;
         if let Some(processed) = processed {
             let processed_len = processed.all.map_or(processed.items.len(), |all| all.len);
             debug!("Render: Got {processed_len} processed items");
@@ -751,6 +777,7 @@ impl SkimWidget for ItemList {
                 debug!("no_clear_if_empty: keeping {} old items for display", this.len());
                 this.showing_stale_items = true;
             } else {
+                replaced_detached_items = matches!(this.source, ItemSource::Detached(_));
                 if this.keep_on_reload {
                     // Like 5.9, `--no-clear-if-empty` keeps the selection across reloads.
                     if this.no_clear_if_empty {
@@ -767,30 +794,9 @@ impl SkimWidget for ItemList {
         // The matcher only ranks items: compute the highlights of the visible
         // rows here, and reuse the ones of the previous frame.
         let mut highlights = HashMap::with_capacity(available_rows);
-        if let Some(engine) = &this.engine {
-            let mut rows = 0usize;
-            for idx in this.offset..this.len() {
-                if rows >= available_rows {
-                    break;
-                }
-                // The renderer skips the first `sub_offset` lines of the top item.
-                let skipped = if idx == this.offset { this.sub_offset } else { 0 };
-                rows += this.item_row_count(idx).saturating_sub(skipped);
-                let Some(item) = this.get(idx) else { break };
-                let range = this
-                    .highlights
-                    .remove(&item.index)
-                    .unwrap_or_else(|| engine.match_item(item.item.as_ref()).map(|result| result.matched_range));
-                highlights.insert(item.index, range);
-            }
-        }
-        this.highlights = highlights;
-
-        let icon_width = this.selector_icon.chars().count() + this.multi_select_icon.chars().count();
-        let container_width = (inner_area.width as usize).saturating_sub(icon_width);
+        let mut previous_highlights = std::mem::take(&mut this.highlights);
         let sub_offset = this.sub_offset;
-
-        let renderer = ItemRenderer::new_for(this, container_width);
+        let renderer = ItemRenderer::new_for(this, this.container_width);
 
         let mut flat_rows: Vec<ListItem<'static>> = Vec::with_capacity(available_rows + 1);
         let mut rows_used = 0usize;
@@ -804,7 +810,13 @@ impl SkimWidget for ItemList {
             let is_current = idx == this.current;
             let is_selected = this.selection.contains(item);
             let skip_subs = if idx == this.offset { sub_offset } else { 0 };
-            let matched_range = this.highlights.get(&item.index).and_then(Option::as_ref);
+            let matched_range = this.engine.as_ref().and_then(|engine| {
+                let range = previous_highlights
+                    .remove(&item.index)
+                    .unwrap_or_else(|| engine.match_item(item.item.as_ref()).map(|result| result.matched_range));
+                highlights.insert(item.index, range);
+                highlights.get(&item.index).and_then(Option::as_ref)
+            });
             rows_used += renderer.render_item(
                 item,
                 matched_range,
@@ -817,6 +829,7 @@ impl SkimWidget for ItemList {
             );
         }
 
+        this.highlights = highlights;
         let list = List::new(flat_rows).direction(this.direction).style(this.theme.normal);
 
         Widget::render(Clear, area, buf);
@@ -868,7 +881,7 @@ impl SkimWidget for ItemList {
         let run_preview = if let Some(curr) = self.selected()
             && let Some(prev) = initial_current
         {
-            curr.text() != prev.text()
+            replaced_detached_items || curr.text() != prev.text()
         } else {
             self.selected().is_some() != initial_current.is_some()
         };

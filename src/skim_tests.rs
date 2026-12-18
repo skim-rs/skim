@@ -119,8 +119,10 @@ fn attaching_tui_sets_no_clear_before_event_handling() {
 fn no_clear_start_keeps_items_until_reload_results_or_completion() {
     for (no_clear_start, no_clear_if_empty, replacement) in [
         (true, false, "new"),
+        (true, false, "old"),
         (true, false, ""),
         (false, true, "new"),
+        (false, true, "old"),
         (false, true, ""),
         (true, true, "new"),
     ] {
@@ -145,6 +147,7 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
         wait_until(|| skim.matcher_stopped());
         render(&mut skim);
         assert_eq!(skim.app.item_list.get(0).unwrap().item.text(), "old");
+        skim.app.pending_preview_run = false;
         std::fs::write(gate, "").unwrap();
         wait_until(|| {
             skim.check_reader();
@@ -154,6 +157,12 @@ fn no_clear_start_keeps_items_until_reload_results_or_completion() {
         });
         render(&mut skim);
         assert_eq!(skim.app.item_list.selection.len(), usize::from(no_clear_if_empty));
+        if replacement == "old" {
+            assert!(
+                skim.app.pending_preview_run,
+                "reload must refresh a preview for equal item text"
+            );
+        }
         let items = &skim.app.item_list;
         if replacement.is_empty() && !no_clear_if_empty {
             assert!(items.is_empty());
@@ -381,6 +390,22 @@ fn should_enter_is_false_for_select_1_single_match() {
 }
 
 #[test]
+fn automatic_exit_flags_work_together() {
+    for items in [&[][..], &["only"][..], &["first", "second"][..]] {
+        let options = crate::options::SkimOptionsBuilder::default()
+            .exit_0(true)
+            .select_1(true)
+            .build()
+            .unwrap();
+        let mut skim = started_skim_with(options, items);
+        assert_eq!(skim.should_enter(), items.len() == 2);
+        if items.len() < 2 {
+            assert_eq!(skim.output().selected_items.len(), items.len());
+        }
+    }
+}
+
+#[test]
 fn should_enter_is_true_for_select_1_with_matches_in_two_batches() {
     let mut options = SkimOptions::default();
     options.select_1 = true;
@@ -405,6 +430,26 @@ fn should_enter_is_true_in_sync_mode_with_matches() {
     // Sync mode waits for all items, then enters the TUI to display them.
     let mut skim = started_skim_with(options, &["a", "b"]);
     assert!(skim.should_enter());
+}
+
+#[test]
+fn sync_waits_for_pending_items_with_automatic_exit_flags() {
+    for (exit_0, select_1) in [(true, false), (false, true)] {
+        let options = crate::options::SkimOptionsBuilder::default()
+            .sync(true)
+            .exit_0(exit_0)
+            .select_1(select_1)
+            .build()
+            .unwrap();
+        let mut skim = started_skim_with(options, &["first", "second"]);
+        wait_until(|| skim.reader_control.as_ref().unwrap().is_done());
+        skim.app.restart_matcher(true);
+        wait_until(|| skim.matcher_stopped());
+        skim.app.item_pool.append(vec![Arc::new("last")]);
+
+        assert!(skim.should_enter());
+        assert_eq!(skim.app.matcher_control.total_matches(), 3);
+    }
 }
 
 #[test]

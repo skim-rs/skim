@@ -27,7 +27,7 @@ fn listener_rejects_other_user() -> io::Result<()> {
 
     assert_other_user_rejected(&name)?;
 
-    let mut stream = skim::ipc::connect(&name)?;
+    let mut stream = skim::ipc_connect(&name)?;
     let action = Action::SetHeader(Some("auth-allowed".to_owned()));
     writeln!(stream, "{}", ron::to_string(&action).unwrap())?;
     zellij.until(|lines| {
@@ -110,7 +110,7 @@ fn assert_other_user_rejected(name: &str) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         // Open the pipe on this thread, then revert before checking the result.
-        let connection = skim::ipc::connect(name);
+        let connection = skim::ipc_connect(name);
         if RevertToSelf() == 0 {
             return Err(io::Error::last_os_error());
         }

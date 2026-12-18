@@ -236,7 +236,7 @@ fn highlight_line_fills_padding_on_all_wrapped_rows_only_when_current() {
             renderer.highlight_line = highlight_line;
             for is_current in [false, true] {
                 let text = if wrap { "abcdefghijk" } else { "abc" };
-                let item = renderer.list_item_from_spans(vec![Span::raw(text)], is_current);
+                let item = ratatui::widgets::ListItem::new(renderer.text_from_spans(vec![Span::raw(text)], is_current));
                 let height = if wrap { 2 } else { 1 };
                 let mut buf = Buffer::empty(Rect::new(0, 0, 8, height));
                 List::new(vec![item]).render(buf.area, &mut buf);
