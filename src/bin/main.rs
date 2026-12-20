@@ -203,17 +203,25 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
 
     // Output — use a large BufWriter to batch all writes into a few syscalls
     // instead of one syscall per item (Rust's default LineWriter flushes on \n).
-    let empty = {
+    let written = {
         let stdout = io::stdout();
         let mut out = BufWriter::with_capacity(1 << 20, stdout.lock());
-        result.write_output(&mut out, &bin_options)?;
-        let empty = if let Some(matches) = filtered {
-            bin_options.write_matches(&mut out, &matches)? == 0
-        } else {
-            result.selected_items.is_empty()
-        };
-        out.flush()?;
-        empty
+        (|| -> io::Result<bool> {
+            result.write_output(&mut out, &bin_options)?;
+            let empty = if let Some(matches) = filtered {
+                bin_options.write_matches(&mut out, &matches)? == 0
+            } else {
+                result.selected_items.is_empty()
+            };
+            out.flush()?;
+            Ok(empty)
+        })()
+    };
+    let empty = match written {
+        Ok(empty) => empty,
+        // The reader of the output (e.g. `head -1`) stopped reading, which is not a failure.
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => false,
+        Err(err) => return Err(err.into()),
     };
 
     // The popup child saves history from its own, more recent snapshot.
