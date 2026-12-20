@@ -3,6 +3,7 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Fold the Latin letters that have no canonical decomposition, so NFD cannot strip their mark,
 /// to their base letter (fzf's normalization does the same, e.g. `ø` matches `o`).
+/// Applied after NFD, so a letter that decomposes into one of them (`ǿ` is `ø` + acute) folds too.
 fn fold_undecomposable(c: char) -> char {
     match c {
         'ø' => 'o',
@@ -23,9 +24,9 @@ fn fold_undecomposable(c: char) -> char {
 }
 
 fn normalized_chars(c: char) -> impl Iterator<Item = char> {
-    fold_undecomposable(c)
-        .nfd()
+    c.nfd()
         .filter(|&ch| !unicode_normalization::char::is_combining_mark(ch))
+        .map(fold_undecomposable)
 }
 
 pub(crate) fn normalize(s: &str) -> String {
@@ -87,6 +88,15 @@ mod tests {
             "Lodz Malmo Dakovo Hamrun T ii strase ll"
         );
         let (text, mapping) = normalize_with_char_mapping("Øresund");
+        assert_eq!(text, "Oresund");
+        assert_eq!(mapping, (0..7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn normalization_folds_after_decomposition() {
+        // ǿ and Ǿ decompose to ø/Ø + acute, so they must fold like ø/Ø do.
+        assert_eq!(normalize("ǿ Ǿ ø Ø"), "o O o O");
+        let (text, mapping) = normalize_with_char_mapping("Ǿresund");
         assert_eq!(text, "Oresund");
         assert_eq!(mapping, (0..7).collect::<Vec<_>>());
     }
