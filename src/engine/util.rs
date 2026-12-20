@@ -1,8 +1,30 @@
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
+/// Fold the Latin letters that have no canonical decomposition, so NFD cannot strip their mark,
+/// to their base letter (fzf's normalization does the same, e.g. `ø` matches `o`).
+fn fold_undecomposable(c: char) -> char {
+    match c {
+        'ø' => 'o',
+        'Ø' => 'O',
+        'ł' | 'ŀ' => 'l',
+        'Ł' | 'Ŀ' => 'L',
+        'đ' => 'd',
+        'Đ' => 'D',
+        'ħ' => 'h',
+        'Ħ' => 'H',
+        'ŧ' => 't',
+        'Ŧ' => 'T',
+        'ı' => 'i',
+        'ß' | 'ſ' => 's',
+        'ẞ' => 'S',
+        _ => c,
+    }
+}
+
 fn normalized_chars(c: char) -> impl Iterator<Item = char> {
-    c.nfd()
+    fold_undecomposable(c)
+        .nfd()
         .filter(|&ch| !unicode_normalization::char::is_combining_mark(ch))
 }
 
@@ -56,6 +78,17 @@ mod tests {
         for input in ["", "hello", "café", "a\u{301}", "한글", "İΣ"] {
             assert_eq!(normalize(input), normalize_with_char_mapping(input).0);
         }
+    }
+
+    #[test]
+    fn normalization_folds_letters_without_decomposition() {
+        assert_eq!(
+            normalize("Łódź Malmø Đakovo Ħamrun Ŧ ıi straße ŀl"),
+            "Lodz Malmo Dakovo Hamrun T ii strase ll"
+        );
+        let (text, mapping) = normalize_with_char_mapping("Øresund");
+        assert_eq!(text, "Oresund");
+        assert_eq!(mapping, (0..7).collect::<Vec<_>>());
     }
 
     #[test]
