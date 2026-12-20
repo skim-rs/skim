@@ -203,26 +203,31 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
 
     // Output — use a large BufWriter to batch all writes into a few syscalls
     // instead of one syscall per item (Rust's default LineWriter flushes on \n).
+    // Decided before writing so that the exit status does not depend on whether the output got through.
+    let empty = if let Some(matches) = &filtered {
+        !(0..matches.len())
+            .filter_map(|pos| matches.get(pos))
+            .any(|item| !item.item.disabled())
+    } else {
+        result.selected_items.is_empty()
+    };
     let written = {
         let stdout = io::stdout();
         let mut out = BufWriter::with_capacity(1 << 20, stdout.lock());
-        (|| -> io::Result<bool> {
+        (|| -> io::Result<()> {
             result.write_output(&mut out, &bin_options)?;
-            let empty = if let Some(matches) = filtered {
-                bin_options.write_matches(&mut out, &matches)? == 0
-            } else {
-                result.selected_items.is_empty()
-            };
-            out.flush()?;
-            Ok(empty)
+            if let Some(matches) = &filtered {
+                bin_options.write_matches(&mut out, matches)?;
+            }
+            out.flush()
         })()
     };
-    let empty = match written {
-        Ok(empty) => empty,
+    match written {
+        Ok(()) => {}
         // The reader of the output (e.g. `head -1`) stopped reading, which is not a failure.
-        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => false,
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {}
         Err(err) => return Err(err.into()),
-    };
+    }
 
     // The popup child saves history from its own, more recent snapshot.
     if opened_popup {
