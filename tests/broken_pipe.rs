@@ -22,10 +22,10 @@ fn run_with_closed_stdout(
         .spawn()
         .expect("spawn sk");
 
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let feeder = std::thread::spawn(move || input(&mut BufWriter::new(&mut stdin)));
     // Close the read end like `sk ... | head -0` does before sk writes anything.
     drop(child.stdout.take());
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let feeder = std::thread::spawn(move || input(&mut BufWriter::new(&mut stdin)));
 
     let output = child.wait_with_output().expect("wait for sk");
     feeder.join().expect("join feeder");
