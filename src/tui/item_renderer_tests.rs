@@ -63,6 +63,18 @@ impl SkimItem for DisplayLongerThanText {
     }
 }
 
+struct DisplayDiffersFromMultilineText;
+
+impl SkimItem for DisplayDiffersFromMultilineText {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed("ab|cd")
+    }
+
+    fn display(&self, _context: DisplayContext) -> Line<'_> {
+        Line::from("[1] ab|cd")
+    }
+}
+
 #[test]
 fn split_sub_lines_uses_configured_separator() {
     let theme = ColorTheme::default();
@@ -188,6 +200,25 @@ fn first_sub_line_content_keeps_display_longer_than_text() {
     let line = renderer.sub_line_content(&item, None, "ab", &state, 0, 0);
 
     assert_eq!(line_text(&line), "abcd..");
+}
+
+#[test]
+fn continuation_sub_line_falls_back_to_text_when_display_differs() {
+    let theme = ColorTheme::default();
+    let mut renderer = renderer(&theme);
+    renderer.multiline = Some("|");
+    let item = MatchedItem::new(Arc::new(DisplayDiffersFromMultilineText), 0, 0);
+    let state = SubLineState {
+        is_current: false,
+        is_selected: false,
+        is_first: false,
+        sub_line_start: 3,
+        needs_ellipsis: false,
+    };
+
+    let line = renderer.sub_line_content(&item, None, "cd", &state, 0, 0);
+
+    assert_eq!(line_text(&line), "cd");
 }
 
 #[test]

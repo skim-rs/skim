@@ -308,7 +308,14 @@ impl<'a> ItemRenderer<'a> {
         // styles (ANSI colors, match highlights) of the full display line.
         // Without multiline, custom display text may legitimately be longer than item.text().
         let mut line = if self.multiline.is_some() {
-            skip_line_chars(clip_line_to_chars(dl, start + sub_line.chars().count()), start)
+            let styled = skip_line_chars(clip_line_to_chars(dl, start + sub_line.chars().count()), start);
+            // A custom display() need not match text(): if the cut does not give the sub-line back,
+            // render continuation lines as plain text.
+            if start > 0 && !styled.spans.iter().flat_map(|s| s.content.chars()).eq(sub_line.chars()) {
+                Line::from(Span::styled(sub_line.to_owned(), self.base_style(is_current)))
+            } else {
+                styled
+            }
         } else {
             dl
         };
