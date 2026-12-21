@@ -41,20 +41,25 @@ pub(crate) fn clip_line_to_chars(line: Line<'_>, max_chars: usize) -> Line<'stat
     Line::from(clipped)
 }
 
-/// Drops the first `n` characters of a [`Line`], preserving per-span styles.
-pub(crate) fn skip_line_chars(line: Line<'static>, mut n: usize) -> Line<'static> {
-    let mut spans = Vec::with_capacity(line.spans.len());
-    for span in line.spans {
-        let len = span.content.chars().count();
-        if n >= len {
-            n -= len;
-        } else {
-            spans.push(Span::styled(
-                span.content.chars().skip(n).collect::<String>(),
-                span.style,
-            ));
-            n = 0;
+/// Copies the characters `start..start + len` of a [`Line`], preserving per-span styles.
+pub(crate) fn slice_line_chars(line: &Line<'_>, mut start: usize, mut len: usize) -> Line<'static> {
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        if len == 0 {
+            break;
         }
+        let span_len = span.content.chars().count();
+        if start >= span_len {
+            start -= span_len;
+            continue;
+        }
+        let take = len.min(span_len - start);
+        spans.push(Span::styled(
+            span.content.chars().skip(start).take(take).collect::<String>(),
+            span.style,
+        ));
+        start = 0;
+        len -= take;
     }
     Line::from(spans)
 }

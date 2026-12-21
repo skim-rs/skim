@@ -51,6 +51,22 @@ fn rendered_row_text(item: ListItem<'static>, width: u16) -> String {
         .collect::<String>()
 }
 
+/// The styled line `render_item` hands to its sub-lines.
+fn display_of<'a>(
+    renderer: &ItemRenderer<'_>,
+    item: &'a MatchedItem,
+    matches: Option<&MatchRange>,
+    is_current: bool,
+) -> Line<'a> {
+    item.item.display(DisplayContext {
+        score: item.score,
+        matches: matches.cloned(),
+        container_width: renderer.container_width,
+        base_style: renderer.base_style(is_current),
+        matched_styles: renderer.theme.matched_styles(is_current),
+    })
+}
+
 struct DisplayLongerThanText;
 
 impl SkimItem for DisplayLongerThanText {
@@ -178,7 +194,7 @@ fn continuation_sub_line_content_applies_hscroll() {
         needs_ellipsis: false,
     };
 
-    let line = renderer.sub_line_content(&item, None, "abcdefgh", &state, 0, 0);
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "abcdefgh", &state, 0, 0);
 
     assert_eq!(line_text(&line), "..cdef");
 }
@@ -197,7 +213,7 @@ fn first_sub_line_content_keeps_display_longer_than_text() {
         needs_ellipsis: false,
     };
 
-    let line = renderer.sub_line_content(&item, None, "ab", &state, 0, 0);
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "ab", &state, 0, 0);
 
     assert_eq!(line_text(&line), "abcd..");
 }
@@ -216,7 +232,7 @@ fn continuation_sub_line_falls_back_to_text_when_display_differs() {
         needs_ellipsis: false,
     };
 
-    let line = renderer.sub_line_content(&item, None, "cd", &state, 0, 0);
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "cd", &state, 0, 0);
 
     assert_eq!(line_text(&line), "cd");
 }
@@ -243,7 +259,7 @@ fn wrapped_content_expands_tabs_across_spans_and_multiline_sub_lines() {
                 sub_line_start: 0,
                 needs_ellipsis: false,
             };
-            let line = renderer.content_line(&item, Some(&range), text, &state, 0, 3);
+            let line = renderer.content_line(&display_of(&renderer, &item, Some(&range), true), text, &state, 0, 3);
             assert_eq!(line_text(&line), expected);
             if is_first {
                 assert_eq!(line.spans[0].style, theme.current_match());

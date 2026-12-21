@@ -329,3 +329,12 @@ insta_test!(multiline_read0_ansi_cr_escape_lf, @bytes b"\x1b[31mfirst\r\x1b[32m\
 insta_test!(multiline_keep_right_match_other_line, ["head|abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ|target"], &["--multiline", "|", "--keep-right", "-q", "target"], {
     @snap;
 });
+
+// A highlight splitting a continuation line into several spans must not shift its tab stops:
+// the line must read the same as without a query.
+insta_test!(multiline_tabs_with_highlight, ["x|a\tb\tc"], &["--multiline", "|", "--tabstop", "4", "-q", "b"], {
+    @snap;
+});
+insta_test!(multiline_tabs_without_highlight, ["x|a\tb\tc"], &["--multiline", "|", "--tabstop", "4"], {
+    @snap;
+});

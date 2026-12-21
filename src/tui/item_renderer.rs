@@ -6,7 +6,7 @@ use unicode_display_width::width as display_width;
 use crate::item::MatchedItem;
 use crate::theme::ColorTheme;
 use crate::tui::item_list::ItemList;
-use crate::tui::util::{char_display_width, clip_line_to_chars, skip_line_chars, wrap_text};
+use crate::tui::util::{char_display_width, slice_line_chars, wrap_text};
 use crate::{DisplayContext, MatchRange};
 
 #[allow(clippy::struct_excessive_bools)]
@@ -114,6 +114,14 @@ impl<'a> ItemRenderer<'a> {
                 }
             };
         let sub_lines = self.split_sub_lines(display_text.as_ref());
+        // Style the whole item once: each sub-line is cut out of it.
+        let display = item.item.display(DisplayContext {
+            score: item.score,
+            matches: matched_range.cloned(),
+            container_width: self.container_width,
+            base_style: self.base_style(is_current),
+            matched_styles: self.theme.matched_styles(is_current),
+        });
 
         let mut added = 0usize;
         // Collect rows for this item into a temporary buffer so we can reverse
@@ -140,7 +148,7 @@ impl<'a> ItemRenderer<'a> {
             let is_bottom_cutoff = remaining == 1 && sub_idx + 1 < sub_lines.len();
             let mut text = self.render_sub_line(
                 item,
-                matched_range,
+                &display,
                 sub_text,
                 &SubLineState {
                     is_current,
@@ -182,14 +190,14 @@ impl<'a> ItemRenderer<'a> {
     fn render_sub_line(
         &self,
         item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
+        display: &Line<'_>,
         sub_text: &str,
         state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Text<'static> {
         let mut all_spans = self.prefix_spans(item, state);
-        let content_line = self.content_line(item, matched_range, sub_text, state, match_start_char, match_end_char);
+        let content_line = self.content_line(display, sub_text, state, match_start_char, match_end_char);
 
         if state.needs_ellipsis {
             all_spans.extend(self.trim_with_ellipsis(content_line, state.is_current));
@@ -267,14 +275,13 @@ impl<'a> ItemRenderer<'a> {
 
     fn content_line(
         &self,
-        item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
+        display: &Line<'_>,
         sub_text: &str,
         state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Line<'static> {
-        let mut line = self.sub_line_content(item, matched_range, sub_text, state, match_start_char, match_end_char);
+        let mut line = self.sub_line_content(display, sub_text, state, match_start_char, match_end_char);
         if self.wrap {
             let mut width = 0;
             for span in &mut line.spans {
@@ -287,8 +294,7 @@ impl<'a> ItemRenderer<'a> {
 
     fn sub_line_content(
         &self,
-        item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
+        display: &Line<'_>,
         sub_line: &str,
         state: &SubLineState,
         match_start_char: usize,
@@ -296,19 +302,12 @@ impl<'a> ItemRenderer<'a> {
     ) -> Line<'static> {
         let is_current = state.is_current;
         let start = state.sub_line_start;
-        let dl = item.item.display(DisplayContext {
-            score: item.score,
-            matches: matched_range.cloned(),
-            container_width: self.container_width,
-            base_style: self.base_style(is_current),
-            matched_styles: self.theme.matched_styles(is_current),
-        });
 
         // In multiline mode the rendered line must be cut down to its text sub-line, keeping the
         // styles (ANSI colors, match highlights) of the full display line.
         // Without multiline, custom display text may legitimately be longer than item.text().
         let mut line = if self.multiline.is_some() {
-            let styled = skip_line_chars(clip_line_to_chars(dl, start + sub_line.chars().count()), start);
+            let styled = slice_line_chars(display, start, sub_line.chars().count());
             // A custom display() need not match text(): if the cut does not give the sub-line back,
             // render continuation lines as plain text.
             if start > 0 && !styled.spans.iter().flat_map(|s| s.content.chars()).eq(sub_line.chars()) {
@@ -317,7 +316,7 @@ impl<'a> ItemRenderer<'a> {
                 styled
             }
         } else {
-            dl
+            display.clone()
         };
         if !self.wrap {
             let (shift, full_width, _, _) = if self.multiline.is_some() {
@@ -552,7 +551,9 @@ impl<'a> ItemRenderer<'a> {
                 }
             }
             current_char_index += span_chars.len();
-            current_width += usize::try_from(display_width(span_text)).unwrap();
+            current_width = span_text
+                .chars()
+                .fold(current_width, |width, ch| self.add_char_width(width, ch));
         }
 
         if has_right {
