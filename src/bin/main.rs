@@ -18,7 +18,9 @@ use std::fs::File;
 use std::io;
 use std::io::{BufReader, BufWriter, IsTerminal, Write};
 
+use skim::item::MatchedItem;
 use skim::prelude::*;
+use skim::tui::item_list::ItemList;
 
 fn is_popup_child() -> bool {
     #[cfg(unix)]
@@ -185,9 +187,7 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         }
         let mut output = skim.output();
         if print_current && let Some(matches) = &filtered {
-            output.current = (0..matches.len())
-                .filter_map(|pos| matches.get(pos))
-                .find(|item| !item.item.disabled());
+            output.current = first_enabled(matches);
         } else if popup_filter {
             output.current = output.selected_items.first().cloned();
         }
@@ -201,20 +201,22 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         return Ok(130);
     }
 
-    // Output — use a large BufWriter to batch all writes into a few syscalls
+    // Decided before writing so that the exit status does not depend on whether the output got through.
+    let empty = is_output_empty(filtered.as_ref(), &result);
+    // Use a large BufWriter to batch all writes into a few syscalls
     // instead of one syscall per item (Rust's default LineWriter flushes on \n).
-    let empty = {
-        let stdout = io::stdout();
-        let mut out = BufWriter::with_capacity(1 << 20, stdout.lock());
-        result.write_output(&mut out, &bin_options)?;
-        let empty = if let Some(matches) = filtered {
-            bin_options.write_matches(&mut out, &matches)? == 0
-        } else {
-            result.selected_items.is_empty()
-        };
-        out.flush()?;
-        empty
-    };
+    let written = write_results(
+        &mut BufWriter::with_capacity(1 << 20, io::stdout().lock()),
+        filtered.as_ref(),
+        &result,
+        &bin_options,
+    );
+    match written {
+        Ok(()) => {}
+        // The reader of the output (e.g. `head -1`) stopped reading, which is not a failure.
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {}
+        Err(err) => return Err(err.into()),
+    }
 
     // The popup child saves history from its own, more recent snapshot.
     if opened_popup {
@@ -234,6 +236,34 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
     }
 
     Ok(i32::from(empty))
+}
+
+/// The first match that is not disabled.
+fn first_enabled(matches: &ItemList) -> Option<MatchedItem> {
+    (0..matches.len())
+        .filter_map(|pos| matches.get(pos))
+        .find(|item| !item.item.disabled())
+}
+
+/// Whether no item is output, which makes `sk` exit with status 1.
+/// `filtered` holds the matches of the filter mode, which replace the selected items.
+fn is_output_empty(filtered: Option<&ItemList>, result: &SkimOutput) -> bool {
+    filtered.map_or(result.selected_items.is_empty(), |matches| {
+        first_enabled(matches).is_none()
+    })
+}
+
+fn write_results(
+    out: &mut impl Write,
+    filtered: Option<&ItemList>,
+    result: &SkimOutput,
+    bin_options: &BinOptions,
+) -> io::Result<()> {
+    result.write_output(out, bin_options)?;
+    if let Some(matches) = filtered {
+        bin_options.write_matches(out, matches)?;
+    }
+    out.flush()
 }
 
 fn write_history_to_file(
@@ -262,6 +292,109 @@ fn write_history_to_file(
 #[cfg_attr(coverage, coverage(off))]
 mod tests {
     use super::*;
+    use skim::item::{ItemPool, MatchEntry, RankBuilder};
+
+    struct TestItem {
+        text: &'static str,
+        disabled: bool,
+    }
+
+    impl SkimItem for TestItem {
+        fn text(&self) -> Cow<'_, str> {
+            Cow::Borrowed(self.text)
+        }
+        fn disabled(&self) -> bool {
+            self.disabled
+        }
+    }
+
+    /// A list of items named `a`, `b`, `c`... with the given disabled states.
+    fn item_list(disabled: &[bool]) -> ItemList {
+        let items = ["a", "b", "c"].into_iter().zip(disabled);
+        let pool = Arc::new(ItemPool::new());
+        pool.append(
+            items
+                .map(|(text, &disabled)| Arc::new(TestItem { text, disabled }) as Arc<dyn SkimItem>)
+                .collect(),
+        );
+        let mut entries = (0..disabled.len())
+            .map(|index| {
+                let rank = Rank {
+                    index: i32::try_from(index).unwrap(),
+                    ..Rank::default()
+                };
+                MatchEntry::new(&rank, &RankBuilder::default())
+            })
+            .collect();
+        let mut list = ItemList::default();
+        list.append(&pool, &mut entries);
+        assert_eq!(list.len(), disabled.len());
+        list
+    }
+
+    fn output(selected: &[&'static str]) -> SkimOutput {
+        SkimOutput {
+            final_event: Event::Action(Action::Accept(None)),
+            is_abort: false,
+            final_key: crossterm::event::KeyCode::Null.into(),
+            query: "query".to_string(),
+            cmd: String::new(),
+            selected_items: selected
+                .iter()
+                .enumerate()
+                .map(|(index, &text)| MatchedItem::new(Arc::new(text), index, 0))
+                .collect(),
+            current: None,
+            header: String::new(),
+        }
+    }
+
+    #[test]
+    fn filtered_output_is_empty_without_enabled_matches() {
+        let bin_options = BinOptions::from_opts(&SkimOptions::default());
+        for (disabled, first, written) in [
+            (&[][..], None, ""),
+            (&[true], None, ""),
+            (&[true, true, true], None, ""),
+            (&[false], Some("a"), "a\n"),
+            (&[false, true], Some("a"), "a\n"),
+            (&[true, false], Some("b"), "b\n"),
+            (&[true, true, false], Some("c"), "c\n"),
+            (&[false, true, false], Some("a"), "a\nc\n"),
+        ] {
+            let matches = item_list(disabled);
+            let current = first_enabled(&matches);
+            assert_eq!(
+                current.as_ref().map(|item| item.text()).as_deref(),
+                first,
+                "{disabled:?}"
+            );
+
+            let mut out = Vec::new();
+            write_results(&mut out, Some(&matches), &output(&[]), &bin_options).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), written, "{disabled:?}");
+
+            // The status must agree with the number of matches that are written.
+            let count = bin_options.write_matches(&mut io::sink(), &matches).unwrap();
+            let empty = is_output_empty(Some(&matches), &output(&[]));
+            assert_eq!(empty, count == 0, "{disabled:?}");
+            assert_eq!(empty, first.is_none(), "{disabled:?}");
+        }
+    }
+
+    #[test]
+    fn output_without_filter_is_empty_without_selection() {
+        assert!(is_output_empty(None, &output(&[])));
+        assert!(!is_output_empty(None, &output(&["a"])));
+        // An item with an empty text is still an item.
+        assert!(!is_output_empty(None, &output(&[""])));
+    }
+
+    #[test]
+    fn filtered_matches_take_precedence_over_selection() {
+        assert!(is_output_empty(Some(&item_list(&[])), &output(&["a"])));
+        assert!(!is_output_empty(Some(&item_list(&[false])), &output(&[])));
+    }
 
     fn read(path: &std::path::Path) -> String {
         std::fs::read_to_string(path).unwrap_or_default()
