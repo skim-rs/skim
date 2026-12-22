@@ -6,7 +6,7 @@ use unicode_display_width::width as display_width;
 use crate::item::MatchedItem;
 use crate::theme::ColorTheme;
 use crate::tui::item_list::ItemList;
-use crate::tui::util::{char_display_width, clip_line_to_chars, wrap_text};
+use crate::tui::util::{char_display_width, slice_line_chars, wrap_text};
 use crate::{DisplayContext, MatchRange};
 
 #[allow(clippy::struct_excessive_bools)]
@@ -17,8 +17,8 @@ struct SubLineState {
     is_selected: bool,
     /// First item on the screen
     is_first: bool,
-    /// First line of the item
-    is_first_sub_line: bool,
+    /// Char offset of this line in the item text
+    sub_line_start: usize,
     needs_ellipsis: bool,
 }
 
@@ -114,6 +114,14 @@ impl<'a> ItemRenderer<'a> {
                 }
             };
         let sub_lines = self.split_sub_lines(display_text.as_ref());
+        // Style the whole item once: each sub-line is cut out of it.
+        let display = item.item.display(DisplayContext {
+            score: item.score,
+            matches: matched_range.cloned(),
+            container_width: self.container_width,
+            base_style: self.base_style(is_current),
+            matched_styles: self.theme.matched_styles(is_current),
+        });
 
         let mut added = 0usize;
         // Collect rows for this item into a temporary buffer so we can reverse
@@ -122,7 +130,14 @@ impl<'a> ItemRenderer<'a> {
 
         let mut skip_rows = if self.wrap { skip_subs } else { 0 };
         let skip_lines = if self.wrap { 0 } else { skip_subs };
-        for (sub_idx, sub_text) in sub_lines.iter().enumerate().skip(skip_lines) {
+        let sep_len = self.multiline.map_or(0, |sep| sep.chars().count());
+        let mut sub_line_start = 0;
+        for (sub_idx, sub_text) in sub_lines.iter().enumerate() {
+            let start = sub_line_start;
+            sub_line_start += sub_text.chars().count() + sep_len;
+            if sub_idx < skip_lines {
+                continue;
+            }
             let remaining = available_rows.saturating_sub(rows_used).saturating_sub(added);
             if remaining == 0 {
                 break;
@@ -133,13 +148,13 @@ impl<'a> ItemRenderer<'a> {
             let is_bottom_cutoff = remaining == 1 && sub_idx + 1 < sub_lines.len();
             let mut text = self.render_sub_line(
                 item,
-                matched_range,
+                &display,
                 sub_text,
                 &SubLineState {
                     is_current,
                     is_selected,
                     is_first,
-                    is_first_sub_line: sub_idx == 0,
+                    sub_line_start: start,
                     needs_ellipsis: !self.wrap && (is_top_cutoff || is_bottom_cutoff),
                 },
                 match_start_char,
@@ -175,14 +190,14 @@ impl<'a> ItemRenderer<'a> {
     fn render_sub_line(
         &self,
         item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
+        display: &Line<'_>,
         sub_text: &str,
         state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Text<'static> {
         let mut all_spans = self.prefix_spans(item, state);
-        let content_line = self.content_line(item, matched_range, sub_text, state, match_start_char, match_end_char);
+        let content_line = self.content_line(display, sub_text, state, match_start_char, match_end_char);
 
         if state.needs_ellipsis {
             all_spans.extend(self.trim_with_ellipsis(content_line, state.is_current));
@@ -260,25 +275,13 @@ impl<'a> ItemRenderer<'a> {
 
     fn content_line(
         &self,
-        item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
+        display: &Line<'_>,
         sub_text: &str,
         state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Line<'static> {
-        let mut line = if state.is_first && state.is_first_sub_line {
-            self.first_sub_line_content(
-                item,
-                matched_range,
-                sub_text,
-                state.is_current,
-                match_start_char,
-                match_end_char,
-            )
-        } else {
-            self.continuation_sub_line_content(sub_text, state.is_current)
-        };
+        let mut line = self.sub_line_content(display, sub_text, state, match_start_char, match_end_char);
         if self.wrap {
             let mut width = 0;
             for span in &mut line.spans {
@@ -289,52 +292,47 @@ impl<'a> ItemRenderer<'a> {
         line
     }
 
-    fn first_sub_line_content(
+    fn sub_line_content(
         &self,
-        item: &MatchedItem,
-        matched_range: Option<&MatchRange>,
-        first_sub_line: &str,
-        is_current: bool,
+        display: &Line<'_>,
+        sub_line: &str,
+        state: &SubLineState,
         match_start_char: usize,
         match_end_char: usize,
     ) -> Line<'static> {
-        let first_sub_char_len = first_sub_line.chars().count();
-        let dl = item.item.display(DisplayContext {
-            score: item.score,
-            matches: matched_range.cloned(),
-            container_width: self.container_width,
-            base_style: self.base_style(is_current),
-            matched_styles: self.theme.matched_styles(is_current),
-        });
+        let is_current = state.is_current;
+        let start = state.sub_line_start;
 
-        // In multiline mode the first rendered line must be clipped to the first text sub-line.
+        // In multiline mode the rendered line must be cut down to its text sub-line, keeping the
+        // styles (ANSI colors, match highlights) of the full display line.
         // Without multiline, custom display text may legitimately be longer than item.text().
         let mut line = if self.multiline.is_some() {
-            clip_line_to_chars(dl, first_sub_char_len)
+            let styled = slice_line_chars(display, start, sub_line.chars().count());
+            // A custom display() need not match text(): if the cut does not give the sub-line back,
+            // render continuation lines as plain text.
+            if start > 0 && !styled.spans.iter().flat_map(|s| s.content.chars()).eq(sub_line.chars()) {
+                Line::from(Span::styled(sub_line.to_owned(), self.base_style(is_current)))
+            } else {
+                styled
+            }
         } else {
-            dl
+            display.clone()
         };
         if !self.wrap {
             let (shift, full_width, _, _) = if self.multiline.is_some() {
-                self.calc_hscroll(first_sub_line, match_start_char, match_end_char)
+                // Only the first sub-line scrolls to the match: the others scroll as unmatched lines.
+                let (match_start, match_end) = if start == 0 {
+                    (match_start_char, match_end_char)
+                } else {
+                    (0, 0)
+                };
+                self.calc_hscroll(sub_line, match_start, match_end)
             } else {
-                self.calc_line_hscroll(&line, first_sub_line, match_start_char, match_end_char)
+                self.calc_line_hscroll(&line, sub_line, match_start_char, match_end_char)
             };
             line = self.apply_hscroll(line, shift, full_width);
         }
         Self::into_static_line(line)
-    }
-
-    fn continuation_sub_line_content(&self, sub_text: &str, is_current: bool) -> Line<'static> {
-        let sub_str = sub_text.to_string();
-        let raw: Line<'static> = Line::from(vec![Span::styled(sub_str, self.base_style(is_current))]);
-        if self.wrap {
-            raw
-        } else {
-            let (shift, full_width, _, _) = self.calc_hscroll(sub_text, 0, 0);
-            let scrolled = self.apply_hscroll(raw, shift, full_width);
-            Self::into_static_line(scrolled)
-        }
     }
 
     fn trim_with_ellipsis(&self, content_line: Line<'static>, is_current: bool) -> Vec<Span<'static>> {
@@ -553,7 +551,9 @@ impl<'a> ItemRenderer<'a> {
                 }
             }
             current_char_index += span_chars.len();
-            current_width += usize::try_from(display_width(span_text)).unwrap();
+            current_width = span_text
+                .chars()
+                .fold(current_width, |width, ch| self.add_char_width(width, ch));
         }
 
         if has_right {

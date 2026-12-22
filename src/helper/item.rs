@@ -377,8 +377,28 @@ impl SkimItem for DefaultSkimItem {
                 return context.to_line(Cow::Borrowed(&self.text));
             };
 
-            // Extract all spans from the parsed text (should be a single line)
-            let all_spans: Vec<Span> = parsed_text.lines.into_iter().flat_map(|line| line.spans).collect();
+            // Extract all spans from the parsed text, keeping the line breaks (`\n`, `\r\n` or `\r`)
+            // between its lines, so that char positions match the stripped text (e.g. with
+            // --read0). Like the parser, only a CR directly followed by LF in the raw text is CRLF.
+            let mut stripped = visible_chars(&self.text);
+            let mut all_spans: Vec<Span> = Vec::new();
+            for (i, line) in parsed_text.lines.into_iter().enumerate() {
+                if i > 0 {
+                    let line_break = match stripped.next() {
+                        Some(('\r', (byte, _))) if self.text.as_bytes().get(byte + 1) == Some(&b'\n') => {
+                            stripped.next();
+                            "\r\n"
+                        }
+                        Some(('\r', _)) => "\r",
+                        _ => "\n",
+                    };
+                    all_spans.push(Span::raw(line_break));
+                }
+                for span in &line.spans {
+                    stripped.by_ref().take(span.content.chars().count()).for_each(drop);
+                }
+                all_spans.extend(line.spans);
+            }
 
             // When fields are hidden (--hide-nth), drop the hidden characters from the
             // parsed spans while preserving their ANSI styling, and remap the match
