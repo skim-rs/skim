@@ -174,6 +174,7 @@ fn sk_main(mut opts: SkimOptions) -> Result<i32> {
         let rx_item = if io::stdin().is_terminal() || (opts.interactive && opts.cmd.is_some()) {
             None
         } else {
+            #[allow(clippy::bufreader_stdin)]
             let rx_item = cmd_collector.borrow().of_bufread(BufReader::new(std::io::stdin()));
             Some(rx_item)
         };
