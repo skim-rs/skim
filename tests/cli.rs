@@ -86,6 +86,61 @@ fn disabled_items_are_not_printed_in_filter_mode() {
     assert_eq!(stdout, "enabled\n");
 }
 
+#[test]
+fn exit_status_depends_only_on_output_items() {
+    for (input, args, status, expected) in [
+        // Filter mode.
+        ("a\\nb", "--filter a", 0, "a\n"),
+        ("a\\nb", "--filter z", 1, ""),
+        ("", "--filter ''", 1, ""),
+        ("\\n", "--filter ''", 0, "\n"),
+        // Disabled matches do not count, wherever they are.
+        ("a\\nab", "--filter a --disable-pattern a", 1, ""),
+        ("a\\nab", "--filter a --disable-pattern '^a$'", 0, "ab\n"),
+        ("a\\nab", "--filter a --disable-pattern b", 0, "a\n"),
+        // Text around the items does not count.
+        ("a", "--filter z --print-query", 1, "z\n"),
+        ("a", "--filter z --print-current", 1, "\n"),
+        (
+            "a",
+            "--filter a --disable-pattern a --print-query --print-current",
+            1,
+            "a\n\n",
+        ),
+        // A custom format uses the selected items instead of the match list.
+        ("a\\nb", "--filter a --output-format '{+}'", 0, "a\n"),
+        ("a\\nb", "--filter z --output-format x", 1, "x\n"),
+        ("a", "--filter a --disable-pattern a --output-format x", 1, "x\n"),
+        // Without the filter mode.
+        ("a\\nb", "--select-1 -q a", 0, "a\n"),
+        ("a\\nb", "--exit-0 -q z", 1, ""),
+        ("a\\nb", "--exit-0 -q z --print-query", 1, "z\n"),
+    ] {
+        let (code, stdout, stderr) = run_sk(input, args);
+        assert_eq!((code, stdout.as_str()), (Some(status), expected), "{args}: {stderr}");
+        assert_eq!(stderr, "", "{args}");
+    }
+}
+
+/// Only a closed pipe is ignored: other write errors still fail, before the history is saved.
+#[cfg(target_os = "linux")]
+#[test]
+fn output_write_error_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = dir.path().join("history");
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "exec \"$@\" > /dev/full", "sh", sk_bin()]).args([
+        "--filter",
+        "a",
+        "--history",
+        history.to_str().unwrap(),
+    ]);
+    let (code, _, stderr) = run_sk_command(cmd, "a", &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("No space left on device"), "{stderr}");
+    assert!(!history.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn show_cmd_error_includes_command_stderr() {
