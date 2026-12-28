@@ -1,0 +1,15 @@
+---
+source: tests/multiline.rs
+description: "input: bytes b\"\\x1b[31mfirst\\r\\x1b[32m\\nsecond\\x1b[0m\\x00other\\x00\"\noptions: --read0 --ansi --multiline"
+---
+(19, 0..1) " " fg=Indexed(161)
+(19, 1..2) " " fg=Indexed(168)
+(20, 0..1) ">" fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 2..7) "first" fg=Red bg=Indexed(236)
+(21, 0..1) " " fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..8) "second" fg=Green bg=Indexed(236)
+(22, 0..5) "  2/2" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)

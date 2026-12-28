@@ -51,6 +51,22 @@ fn rendered_row_text(item: ListItem<'static>, width: u16) -> String {
         .collect::<String>()
 }
 
+/// The styled line `render_item` hands to its sub-lines.
+fn display_of<'a>(
+    renderer: &ItemRenderer<'_>,
+    item: &'a MatchedItem,
+    matches: Option<&MatchRange>,
+    is_current: bool,
+) -> Line<'a> {
+    item.item.display(DisplayContext {
+        score: item.score,
+        matches: matches.cloned(),
+        container_width: renderer.container_width,
+        base_style: renderer.base_style(is_current),
+        matched_styles: renderer.theme.matched_styles(is_current),
+    })
+}
+
 struct DisplayLongerThanText;
 
 impl SkimItem for DisplayLongerThanText {
@@ -60,6 +76,18 @@ impl SkimItem for DisplayLongerThanText {
 
     fn display(&self, _context: DisplayContext) -> Line<'_> {
         Line::from("abcdefghi")
+    }
+}
+
+struct DisplayDiffersFromMultilineText;
+
+impl SkimItem for DisplayDiffersFromMultilineText {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed("ab|cd")
+    }
+
+    fn display(&self, _context: DisplayContext) -> Line<'_> {
+        Line::from("[1] ab|cd")
     }
 }
 
@@ -93,14 +121,14 @@ fn prefix_spans_uses_state_for_icons_and_first_line_fields() {
         is_current: true,
         is_selected: true,
         is_first: true,
-        is_first_sub_line: true,
+        sub_line_start: 0,
         needs_ellipsis: false,
     };
     let continuation = SubLineState {
         is_current: true,
         is_selected: true,
         is_first: false,
-        is_first_sub_line: false,
+        sub_line_start: 0,
         needs_ellipsis: false,
     };
 
@@ -126,7 +154,7 @@ fn prefix_spans_with_highlight_line_resets_prefix_background() {
         is_current: true,
         is_selected: true,
         is_first: true,
-        is_first_sub_line: true,
+        sub_line_start: 0,
         needs_ellipsis: false,
     };
 
@@ -156,8 +184,17 @@ fn continuation_sub_line_content_applies_hscroll() {
     let theme = ColorTheme::default();
     let mut renderer = renderer(&theme);
     renderer.manual_hscroll = 2;
+    renderer.multiline = Some("|");
+    let item = matched_item("xy|abcdefgh");
+    let state = SubLineState {
+        is_current: false,
+        is_selected: false,
+        is_first: false,
+        sub_line_start: 3,
+        needs_ellipsis: false,
+    };
 
-    let line = renderer.continuation_sub_line_content("abcdefgh", false);
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "abcdefgh", &state, 0, 0);
 
     assert_eq!(line_text(&line), "..cdef");
 }
@@ -168,9 +205,36 @@ fn first_sub_line_content_keeps_display_longer_than_text() {
     let renderer = renderer(&theme);
     let item = MatchedItem::new(Arc::new(DisplayLongerThanText), 0, 0);
 
-    let line = renderer.first_sub_line_content(&item, None, "ab", false, 0, 0);
+    let state = SubLineState {
+        is_current: false,
+        is_selected: false,
+        is_first: true,
+        sub_line_start: 0,
+        needs_ellipsis: false,
+    };
+
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "ab", &state, 0, 0);
 
     assert_eq!(line_text(&line), "abcd..");
+}
+
+#[test]
+fn continuation_sub_line_falls_back_to_text_when_display_differs() {
+    let theme = ColorTheme::default();
+    let mut renderer = renderer(&theme);
+    renderer.multiline = Some("|");
+    let item = MatchedItem::new(Arc::new(DisplayDiffersFromMultilineText), 0, 0);
+    let state = SubLineState {
+        is_current: false,
+        is_selected: false,
+        is_first: false,
+        sub_line_start: 3,
+        needs_ellipsis: false,
+    };
+
+    let line = renderer.sub_line_content(&display_of(&renderer, &item, None, false), "cd", &state, 0, 0);
+
+    assert_eq!(line_text(&line), "cd");
 }
 
 #[test]
@@ -192,10 +256,10 @@ fn wrapped_content_expands_tabs_across_spans_and_multiline_sub_lines() {
                 is_current: true,
                 is_selected: false,
                 is_first,
-                is_first_sub_line: is_first,
+                sub_line_start: 0,
                 needs_ellipsis: false,
             };
-            let line = renderer.content_line(&item, Some(&range), text, &state, 0, 3);
+            let line = renderer.content_line(&display_of(&renderer, &item, Some(&range), true), text, &state, 0, 3);
             assert_eq!(line_text(&line), expected);
             if is_first {
                 assert_eq!(line.spans[0].style, theme.current_match());
@@ -220,6 +284,30 @@ fn wrapped_item_renders_expanded_tabs_without_clipping() {
         let text: String = (0..8).map(|x| buf.cell((x, y)).unwrap().symbol()).collect();
         assert_eq!(text, expected);
     }
+}
+
+#[test]
+fn wrapped_multiline_skip_preserves_ansi_color_on_the_next_line() {
+    let theme = ColorTheme::default();
+    let mut renderer = renderer(&theme);
+    renderer.wrap = true;
+    renderer.multiline = Some("<>");
+    let item = crate::helper::item::DefaultSkimItem::new(
+        "é1234567<>\x1b[31muvwxyzABCDE\x1b[0m<>end",
+        true,
+        &[],
+        &[],
+        &regex::Regex::new(" ").unwrap(),
+    );
+    let item = MatchedItem::new(Arc::new(item), 0, 0);
+    let mut out = Vec::new();
+    assert_eq!(renderer.render_item(&item, None, false, false, 2, 1, 0, &mut out), 1);
+
+    let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+    List::new(out).render(buf.area, &mut buf);
+    let text: String = (0..8).map(|x| buf.cell((x, 0)).unwrap().symbol()).collect();
+    assert_eq!(text, "  uvwxyz");
+    assert_eq!(buf.cell((2, 0)).unwrap().fg, Color::Red);
 }
 
 #[test]

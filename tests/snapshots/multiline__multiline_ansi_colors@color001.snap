@@ -1,0 +1,21 @@
+---
+source: tests/multiline.rs
+description: "input: bytes b\"\\x1b[31mred\\x1b[0m\\\\n\\x1b[32mgreen\\x1b[0m\\\\n\\x1b[34mblue\\\\nstill blue\\x1b[0m\\nplain\\n\"\noptions: --ansi --multiline"
+---
+(17, 0..1) " " fg=Indexed(161)
+(17, 1..2) " " fg=Indexed(168)
+(18, 0..1) ">" fg=Indexed(161)
+(18, 1..2) " " fg=Indexed(168)
+(18, 2..5) "red" fg=Red bg=Indexed(236)
+(19, 0..1) " " fg=Indexed(161)
+(19, 1..2) " " fg=Indexed(168)
+(19, 2..7) "green" fg=Green bg=Indexed(236)
+(20, 0..1) " " fg=Indexed(161)
+(20, 1..2) " " fg=Indexed(168)
+(20, 2..6) "blue" fg=Blue bg=Indexed(236)
+(21, 0..1) " " fg=Indexed(161)
+(21, 1..2) " " fg=Indexed(168)
+(21, 2..12) "still blue" fg=Blue bg=Indexed(236)
+(22, 0..5) "  2/2" fg=Indexed(144)
+(22, 77..80) "0/0" fg=Indexed(144)
+(23, 0..2) "> " fg=Indexed(110)
