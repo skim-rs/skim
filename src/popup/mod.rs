@@ -8,7 +8,7 @@ mod zellij;
 
 use std::borrow::Cow;
 use std::fmt::Write as FmtWrite;
-use std::io::{BufRead as _, BufReader, BufWriter, IsTerminal as _, Write as _};
+use std::io::{BufRead as _, BufWriter, IsTerminal as _, Write as _};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -149,8 +149,9 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
     let tmp_stdout = temp_dir.0.join("stdout");
     let tmp_stdin = temp_dir.0.join("stdin");
 
-    let has_piped_input = !std::io::stdin().is_terminal();
-    let mut stdin_reader = BufReader::new(std::io::stdin());
+    let stdin = std::io::stdin();
+
+    let has_piped_input = !stdin.is_terminal();
     let line_ending = if opts.read0 { b'\0' } else { b'\n' };
 
     let stop_reading = Arc::new(AtomicBool::new(false));
@@ -181,7 +182,7 @@ pub fn run_with(opts: &SkimOptions) -> Option<SkimOutput> {
                 }
 
                 let mut buf = vec![];
-                match stdin_reader.read_until(line_ending, &mut buf) {
+                match stdin.lock().read_until(line_ending, &mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         debug!("Read {n} bytes from stdin");

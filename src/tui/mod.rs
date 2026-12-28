@@ -5,6 +5,7 @@
 //! and layout management.
 
 use std::num::ParseIntError;
+use std::str::FromStr as _;
 
 pub use app::App;
 pub use event::{Event, EventGuard, QueuedEvent};
@@ -66,9 +67,10 @@ pub enum Direction {
     Right,
 }
 
-impl TryFrom<&str> for Direction {
-    type Error = &'static str;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl core::str::FromStr for Direction {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.to_lowercase().as_str() {
             "up" => Ok(Self::Up),
             "down" => Ok(Self::Down),
@@ -76,6 +78,13 @@ impl TryFrom<&str> for Direction {
             "right" => Ok(Self::Right),
             _ => Err("Unknown direction {value}"),
         }
+    }
+}
+impl TryFrom<&str> for Direction {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Direction::from_str(value)
     }
 }
 
@@ -90,10 +99,10 @@ pub enum SizeParseError {
     InvalidPercent(u16),
 }
 
-impl TryFrom<&str> for Size {
-    type Error = SizeParseError;
+impl core::str::FromStr for Size {
+    type Err = SizeParseError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value.ends_with('%') {
             let percent = value
                 .strip_suffix("%")
@@ -116,6 +125,13 @@ impl TryFrom<&str> for Size {
                     .map_err(|e| SizeParseError::ParseError(value.to_string(), e))?,
             ))
         }
+    }
+}
+impl TryFrom<&str> for Size {
+    type Error = SizeParseError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Size::from_str(value)
     }
 }
 
@@ -211,23 +227,24 @@ impl std::str::FromStr for BorderType {
 }
 #[cfg(test)]
 mod size_test {
-    use super::*;
     use std::num::IntErrorKind;
+
+    use super::*;
     #[test]
     fn fixed_success() {
-        assert_eq!(Size::try_from("10"), Ok(Size::Fixed(10u16)));
+        assert_eq!(Size::from_str("10"), Ok(Size::Fixed(10u16)));
     }
     #[test]
     fn percent_success() {
-        assert_eq!(Size::try_from("10%"), Ok(Size::Percent(10u16)));
+        assert_eq!(Size::from_str("10%"), Ok(Size::Percent(10u16)));
     }
     #[test]
     fn fixed_neg() {
-        assert_eq!(Size::try_from("-10"), Ok(Size::Neg(10)));
+        assert_eq!(Size::from_str("-10"), Ok(Size::Neg(10)));
     }
     #[test]
     fn percent_neg() {
-        let SizeParseError::ParseError(err_value, internal_error) = Size::try_from("-10%").unwrap_err() else {
+        let SizeParseError::ParseError(err_value, internal_error) = Size::from_str("-10%").unwrap_err() else {
             panic!();
         };
         assert_eq!(internal_error.kind(), &IntErrorKind::InvalidDigit);
@@ -235,14 +252,14 @@ mod size_test {
     }
     #[test]
     fn percent_over_100() {
-        let SizeParseError::InvalidPercent(internal_error) = Size::try_from("110%").unwrap_err() else {
+        let SizeParseError::InvalidPercent(internal_error) = Size::from_str("110%").unwrap_err() else {
             panic!();
         };
         assert_eq!(internal_error, 110u16);
     }
     #[test]
     fn fixed_invalid_char() {
-        let SizeParseError::ParseError(value, internal_error) = Size::try_from("1-0").unwrap_err() else {
+        let SizeParseError::ParseError(value, internal_error) = Size::from_str("1-0").unwrap_err() else {
             panic!();
         };
         assert_eq!(internal_error.kind(), &IntErrorKind::InvalidDigit);
@@ -250,7 +267,7 @@ mod size_test {
     }
     #[test]
     fn percent_invalid_char() {
-        let SizeParseError::ParseError(value, internal_error) = Size::try_from("1-0%").unwrap_err() else {
+        let SizeParseError::ParseError(value, internal_error) = Size::from_str("1-0%").unwrap_err() else {
             panic!();
         };
         assert_eq!(internal_error.kind(), &IntErrorKind::InvalidDigit);
@@ -258,7 +275,7 @@ mod size_test {
     }
     #[test]
     fn percent_empty() {
-        let SizeParseError::ParseError(value, internal_error) = Size::try_from("%").unwrap_err() else {
+        let SizeParseError::ParseError(value, internal_error) = Size::from_str("%").unwrap_err() else {
             panic!();
         };
         assert_eq!(internal_error.kind(), &IntErrorKind::Empty);
@@ -279,11 +296,11 @@ mod size_test {
 
     #[test]
     fn direction_try_from_parses_each() {
-        assert_eq!(Direction::try_from("up"), Ok(Direction::Up));
-        assert_eq!(Direction::try_from("DOWN"), Ok(Direction::Down));
-        assert_eq!(Direction::try_from("Left"), Ok(Direction::Left));
-        assert_eq!(Direction::try_from("right"), Ok(Direction::Right));
-        assert!(Direction::try_from("sideways").is_err());
+        assert_eq!(Direction::from_str("up"), Ok(Direction::Up));
+        assert_eq!(Direction::from_str("DOWN"), Ok(Direction::Down));
+        assert_eq!(Direction::from_str("Left"), Ok(Direction::Left));
+        assert_eq!(Direction::from_str("right"), Ok(Direction::Right));
+        assert!(Direction::from_str("sideways").is_err());
     }
 
     #[test]

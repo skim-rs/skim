@@ -40,7 +40,7 @@ use std::sync::LazyLock;
 static NUM_THREADS: LazyLock<usize> = LazyLock::new(|| {
     std::thread::available_parallelism()
         .ok()
-        .map_or_else(|| 0, std::num::NonZero::get)
+        .map_or(0, std::num::NonZero::get)
 });
 
 const MATCHER_DEBOUNCE_MS: u128 = 200;
