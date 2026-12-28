@@ -380,3 +380,35 @@ fn test_printf_escapes_null_byte() {
         "a\\0b"
     );
 }
+
+/// Braces which are not placeholders are a part of the command and must stay in it, also when
+/// another brace or a placeholder follows before the closing one.
+#[test]
+fn test_printf_keeps_other_braces() {
+    let delimiter = Regex::new(" ").unwrap();
+    for (pattern, expected) in [
+        (
+            "docker ps -f name={1} --format '{{.Status}}'",
+            "docker ps -f name=a --format '{{.Status}}'",
+        ),
+        ("awk '{if ($1) {print}}' {}", "awk '{if ($1) {print}}' a b"),
+        ("[ -f {} ] && { cat {}; }", "[ -f a b ] && { cat a b; }"),
+        ("{ cat {1} ${x}; }", "{ cat a ${x}; }"),
+        (r#"{"query":{q},"n":{"id":1}}"#, r#"{"query":q,"n":{"id":1}}"#),
+        ("{{}} {{{2}}} {", "{a b} {{b}} {"),
+    ] {
+        assert_eq!(
+            printf(
+                pattern,
+                &delimiter,
+                "{}",
+                &[make_item("a b")].iter(),
+                &Some(make_item("a b")),
+                "q",
+                "cq",
+                false
+            ),
+            expected
+        );
+    }
+}

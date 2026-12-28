@@ -91,6 +91,11 @@ insta_test!(preview_plus, ["a", "b", "c"], &["--preview", &common::echo_command(
     @snap;
 });
 
+#[cfg(unix)]
+insta_test!(preview_keeps_braces, ["a", "b"], &["--preview", "[ -n {} ] && { echo X{}X; }"], {
+    @snap;
+});
+
 #[cfg(feature = "image")]
 insta_test!(preview_image_lenna, ["examples/Lenna.png"], &["--preview", "{}", "--image", "halfblocks"], {
     @snap;

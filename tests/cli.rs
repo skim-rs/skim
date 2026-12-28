@@ -377,6 +377,14 @@ fn select_1_with_output_format() {
 }
 
 #[test]
+fn output_format_keeps_braces_around_placeholders() {
+    let format = r#"{"query":{q},"line":{"text":"{}"}}"#;
+    let (code, stdout, _) = run_sk_argv("1\n2\n3", &["--select-1", "-q", "3", "--output-format", format], &[]);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout.trim_end(), r#"{"query":3,"line":{"text":"3"}}"#);
+}
+
+#[test]
 fn inherited_popup_backend_keeps_normal_output() {
     for marker in ["tmux", "zellij", "tmux:0", "zellij:0"] {
         let (code, stdout, stderr) = run_sk_argv("foo", &["--filter", "foo"], &[("_SKIM_POPUP", marker)]);

@@ -283,7 +283,12 @@ pub fn printf<'a>(
                     replaced.push(c);
                 }
             }
-            // }
+            if inside {
+                // No closing brace before the next `{` or replstr: this is not a placeholder but
+                // a part of the command, e.g. `docker ps --format '{{.Names}}'` or `{ cat {}; }`
+                replaced.push('{');
+                replaced.push_str(&content);
+            }
         }
         replaced_parts.push(replaced);
     }
