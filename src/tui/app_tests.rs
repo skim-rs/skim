@@ -2658,6 +2658,27 @@ fn run_preview_debounces_rapid_calls() {
     assert!(app.pending_preview_run);
 }
 
+/// A preview that uses the matched items must follow them, even if the current item stays the same.
+#[test]
+fn new_results_refresh_only_the_previews_that_use_them() {
+    for (preview, refreshed) in [("echo {*}", true), ("echo {}", false)] {
+        let mut app = app_with_items(&["ab", "b"]);
+        app.options.preview = Some(preview.to_string());
+        app.input.value = "a".to_string();
+        app.restart_matcher(true);
+        while !app.matcher_control.stopped() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.pending_preview_run = false;
+
+        let _ = render(&mut app, 80, 24);
+
+        assert_eq!(app.item_list.selected().unwrap().text(), "ab");
+        assert_eq!(app.expand_cmd("{*}", false), "ab");
+        assert_eq!(app.pending_preview_run, refreshed, "{preview}");
+    }
+}
+
 /// A [`SkimItem`] whose preview is positioned inline text (`TextWithPos`).
 #[derive(Debug)]
 struct PositionedTextItem;

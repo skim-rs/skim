@@ -253,7 +253,7 @@ fn test_printf_index() {
     );
 }
 
-/// `{n}` with no current item leaves the placeholder verbatim.
+/// `{n}` with no current item expands to an empty string.
 #[test]
 fn test_printf_index_no_current() {
     assert_eq!(
@@ -267,7 +267,7 @@ fn test_printf_index_no_current() {
             "cq",
             false
         ),
-        "idx={n}"
+        "idx="
     );
 }
 
@@ -411,4 +411,113 @@ fn test_printf_keeps_other_braces() {
             expected
         );
     }
+}
+
+#[test]
+fn test_printf_selection_fallback() {
+    let delimiter = Regex::new(",").unwrap();
+    let expand = |pattern, items: &[MatchedItem], current| {
+        printf(pattern, &delimiter, "{}", &items.iter(), current, "", "", true)
+    };
+    let q = quote_shell_arg;
+    let current = Some(make_item("a,b"));
+    for (pattern, on_current, on_none) in [
+        ("{+}", q("a,b"), q("")),
+        ("{+2}", q("b"), q("")),
+        ("{+2:;}", q("b"), q("")),
+        ("{+n}", "0".to_string(), q("")),
+        ("{n}", "0".to_string(), q("")),
+    ] {
+        assert_eq!(expand(pattern, &[], &current), on_current, "{pattern}");
+        assert_eq!(expand(pattern, &[], &None), on_none, "{pattern}");
+    }
+    // A selected empty item is still a selection
+    assert_eq!(expand("{+:;}", &[make_item("")], &current), q(""));
+}
+
+/// Command arguments are trimmed like in fzf, other output is not.
+#[test]
+fn test_printf_field_whitespace() {
+    let delimiter = Regex::new(",").unwrap();
+    let expand = |pattern, quote_args| {
+        let current = Some(make_item(" a , b "));
+        printf(pattern, &delimiter, "{}", &[].iter(), &current, "", "", quote_args)
+    };
+    assert_eq!(expand("{2}", true), quote_shell_arg("b"));
+    assert_eq!(expand("{+1:;}", true), quote_shell_arg("a"));
+    assert_eq!(expand("{s2}", true), quote_shell_arg(" b "));
+    assert_eq!(expand("{}", true), quote_shell_arg(" a , b "));
+    assert_eq!(expand("{2}", false), " b ");
+}
+
+#[test]
+fn test_printf_multiple_fields() {
+    let delimiter = Regex::new(",").unwrap();
+    let current = Some(make_item("a,b,c"));
+    let expand = |pattern| printf(pattern, &delimiter, "{}", &[].iter(), &current, "", "", false);
+    for (pattern, expected) in [
+        ("{1,3}", "a,c"),
+        ("{3,1}", "ca"),
+        ("{2..,1}", "b,ca"),
+        ("{1,9}", "a"),
+        ("{8,9}", ""),
+    ] {
+        assert_eq!(expand(pattern), expected, "{pattern}");
+    }
+}
+
+#[test]
+fn test_printf_raw() {
+    let delimiter = Regex::new(",").unwrap();
+    let items = [make_item("a b, c"), make_item("d")];
+    let expand = |pattern, current| printf(pattern, &delimiter, "{}", &items.iter(), current, "", "", true);
+    let current = Some(make_item("a b, c"));
+    assert_eq!(expand("{r} {r2} {+r} {+r1:;}", &current), "a b, c c a b, c d a b;d");
+    assert_eq!(expand("[{r}]", &None), "[]");
+}
+
+#[test]
+fn test_printf_query_fields() {
+    let delimiter = Regex::new(",").unwrap();
+    let expand = |pattern, query| printf(pattern, &delimiter, "{}", &[].iter(), &None, query, "", true);
+    for (pattern, expected) in [
+        ("{q:1}", "foo"),
+        ("{q:2..}", "b,r  baz"),
+        ("{q:-1}", "baz"),
+        ("{q:s1}", "foo "),
+        ("{q:3,1}", "baz foo"),
+        ("{q:9}", ""),
+    ] {
+        assert_eq!(
+            expand(pattern, " foo b,r  baz "),
+            quote_shell_arg(expected),
+            "{pattern}"
+        );
+    }
+    assert_eq!(expand("{q:1}", ""), quote_shell_arg(""));
+}
+
+#[test]
+fn test_expand_matched_items() {
+    let delimiter = Regex::new(" ").unwrap();
+    let expand = |pattern, items: &[&'static str]| {
+        let matched = || items.iter().map(|s| make_item(s)).collect();
+        let current = Some(make_item("x"));
+        expand_template(
+            pattern,
+            &delimiter,
+            "{}",
+            &[].iter(),
+            current.as_ref(),
+            matched,
+            "",
+            "",
+            true,
+        )
+    };
+    let q = quote_shell_arg;
+    assert_eq!(expand("{*}", &["a 1", "b 2"]), format!("{} {}", q("a 1"), q("b 2")));
+    assert_eq!(expand("{*2:,} {*n}", &["a 1", "b 2"]), format!("{} 0 0", q("1,2")));
+    // Unlike `{+}`, there is no fallback to the current item
+    assert_eq!(expand("[{*}]", &[]), "[]");
 }

@@ -19,6 +19,23 @@ fn test_parse_action_chain() {
     );
 }
 #[test]
+fn action_chain_keeps_placeholders() {
+    for cmd in [
+        "cp {+} {+n}",
+        "echo {+:,}",
+        "echo {+1:+} {+:)}",
+        "echo {1,3} {*:,} {q:1,2}",
+    ] {
+        let keymap = KeyMap::from(format!("ctrl-a:execute:{cmd}+up,ctrl-b:down").as_str());
+        assert_eq!(keymap[&parse_key("ctrl-a").unwrap()], vec![Execute(cmd.into()), Up(1)]);
+        assert_eq!(keymap[&parse_key("ctrl-b").unwrap()], vec![Down(1)]);
+    }
+    assert_eq!(
+        parse_action_chain("if-query-empty:execute:cp {+} {+n}+up+down").unwrap(),
+        vec![IfQueryEmpty("execute:cp {+} {+n}".into(), Some("up".into())), Down(1)]
+    );
+}
+#[test]
 fn documented_key_names_parse() {
     for (name, code) in [
         ("del", KeyCode::Delete),

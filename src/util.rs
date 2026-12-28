@@ -1,11 +1,12 @@
-use crate::field::{FieldRange, get_string_by_field};
+use crate::field::{FieldRange, get_string_by_field, parse_transform_fields};
 use crate::helper::item::strip_ansi_text;
 use crate::item::MatchedItem;
+use crate::template::{self, Part, Source, Value};
 use regex::Regex;
-use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::prelude::v1::*;
+use std::sync::LazyLock;
 
 #[cfg(feature = "cli")]
 /// Unescape a delimiter string to handle escape sequences like \x00, \t, \n, etc.
@@ -119,20 +120,28 @@ pub(crate) fn quote_shell_arg(s: &str) -> String {
 /// Replace the fields in `pattern` with the items, expanding {...} patterns
 ///
 /// Replaces:
-/// - `{}` -> currently selected item
-/// - `{1..}` etc -> fields of currently selected item, whose index is `selected`
-/// - `{+}` -> all selected items (multi-select)
+/// - `{}` (or `replstr`) -> current item
+/// - `{1..}`, `{1,3}` etc -> fields of the current item
+/// - `{n}` -> index of the current item
+/// - `{+}`, `{+1..}`, `{+n}` -> same, for all selected items, or the current one if there are none
+/// - `{+:SEP}`, `{+1..:SEP}`, `{+n:SEP}` -> same, joined with `SEP` into a single argument
+/// - `{*}`, `{*1..}`, `{*n}`, `{*:SEP}` etc -> same, for all matched items. They are only known in
+///   the commands that skim runs: here, this expands to nothing
+/// - `{r}`, `{r1..}`, `{+r}` etc -> same, without quotes
 /// - `{q}` -> current query
+/// - `{q:1..}` -> fields of the current query, separated by whitespace
 /// - `{cq}` -> current command query
 ///
-/// With `quote_args`, replacements are arguments for `sh` on Unix or CMD on Windows.
+/// `\{}` expands to a literal `{}`, and so on for every placeholder. Other text is unchanged.
+///
+/// With `quote_args`, replacements are arguments for `sh` on Unix or CMD on Windows, and fields
+/// are trimmed unless they have the `s` flag (`{s1..}`).
 /// Placeholders must not be enclosed in additional quotes. Commands that invoke
 /// another shell must also account for that shell's parsing rules.
 /// On Windows, writing the result as batch-file source requires doubling literal
 /// `%` characters. This extra step is not used for direct CMD invocation or `%*`
 /// forwarding; `CALL` adds another expansion pass and needs separate handling.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_lines)]
 pub fn printf<'a>(
     pattern: &str,
     delimiter: &Regex,
@@ -143,161 +152,117 @@ pub fn printf<'a>(
     command_query: &str,
     quote_args: bool,
 ) -> String {
-    let escape_arg = |s: &str, quote: bool| {
-        let mut res = s.replace('\0', "\\0");
-        if quote && quote_args {
-            res = quote_shell_arg(&res);
+    expand_template(
+        pattern,
+        delimiter,
+        replstr,
+        selected,
+        current.as_ref(),
+        Vec::new,
+        query,
+        command_query,
+        quote_args,
+    )
+}
+
+/// `printf` with the matched items, which are only listed if `pattern` uses them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand_template<'a>(
+    pattern: &str,
+    delimiter: &Regex,
+    replstr: &str,
+    selected: &(impl Iterator<Item = &'a MatchedItem> + std::clone::Clone),
+    current: Option<&MatchedItem>,
+    matched: impl Fn() -> Vec<MatchedItem>,
+    query: &str,
+    command_query: &str,
+    quote_args: bool,
+) -> String {
+    let quote = |s: &str, raw: bool| {
+        let s = s.replace('\0', "\\0");
+        if quote_args && !raw { quote_shell_arg(&s) } else { s }
+    };
+    let expand = |item: &MatchedItem, value: &Value| match value {
+        Value::Text => strip_ansi_text(&item.output()),
+        Value::Index => item.index.to_string(),
+        Value::Field(fields) => {
+            let field = item_fields(&strip_ansi_text(&item.output()), delimiter, &fields.ranges);
+            // Like fzf, trim command arguments but not the program's own output
+            let trim = quote_args && !fields.keep_space;
+            if trim { field.trim().to_string() } else { field }
         }
-        res
     };
 
-    let item_text = current
-        .as_ref()
-        .map(|s| strip_ansi_text(&s.output()))
-        .unwrap_or_default();
-    let escaped_item = escape_arg(&item_text, true);
-    let escaped_query = escape_arg(query, true);
-    let escaped_cmd_query = escape_arg(command_query, true);
-
-    // Split on replstr first
-    let replstr_parts = pattern.split(replstr);
-    let mut replaced_parts = Vec::new();
-
-    // Deal with every part to expand inside
-
-    for part in replstr_parts {
-        let mut sub = part.split('{');
-        let mut replaced = sub.next().unwrap_or_default().to_string();
-        for s in sub {
-            let mut inside = true;
-            let mut content = String::new();
-            for c in s.chars() {
-                if inside {
-                    if c == '}' {
-                        match content.as_str() {
-                            "" => replaced.push_str("{}"),
-                            "q" => replaced.push_str(&escaped_query),
-                            "cq" => replaced.push_str(&escaped_cmd_query),
-                            "n" if current.as_ref().is_some() => {
-                                replaced.push_str(
-                                    current
-                                        .as_ref()
-                                        .map(|i| i.index)
-                                        .unwrap_or_default()
-                                        .to_string()
-                                        .as_str(),
-                                );
-                            }
-                            s if s == "+n" || s.starts_with("+n:") || s == "+" || s.starts_with("+:") => {
-                                let is_n = s.starts_with("+n");
-                                let accessor = if is_n {
-                                    |i: &MatchedItem| i.index.to_string()
-                                } else {
-                                    |i: &MatchedItem| strip_ansi_text(&i.output())
-                                };
-                                let mut quote_individually = false;
-
-                                let delim = s.rsplit_once(':').map_or_else(
-                                    || {
-                                        quote_individually = quote_args;
-                                        " "
-                                    },
-                                    |x| x.1,
-                                );
-
-                                let mut expanded = selected
-                                    .clone()
-                                    .map(|i| escape_arg(&accessor(i), quote_individually))
-                                    .reduce(|a, b| a + delim + &b)
-                                    .unwrap_or_default();
-                                if expanded.is_empty() {
-                                    expanded = current
-                                        .as_ref()
-                                        .map(|i| escape_arg(&accessor(i), quote_individually))
-                                        .unwrap_or_default();
-                                }
-
-                                if quote_args && !quote_individually {
-                                    replaced.push_str(&quote_shell_arg(&expanded));
-                                } else {
-                                    replaced.push_str(&expanded);
-                                }
-                            }
-                            s => {
-                                let (is_plus, stripped) = match s.strip_prefix('+') {
-                                    Some(x) => (true, x),
-                                    None => (false, s),
-                                };
-                                if is_plus {
-                                    let mut quote_individually = false;
-
-                                    let (stripped, delim) = stripped.rsplit_once(':').unwrap_or_else(|| {
-                                        quote_individually = quote_args;
-                                        (stripped, " ")
-                                    });
-                                    if let Some(range) = FieldRange::from_str(stripped) {
-                                        let expanded = selected
-                                            .clone()
-                                            .map(|i| {
-                                                escape_arg(
-                                                    get_string_by_field(
-                                                        delimiter,
-                                                        &strip_ansi_text(&i.output()),
-                                                        &range,
-                                                    )
-                                                    .unwrap_or_default(),
-                                                    quote_individually,
-                                                )
-                                            })
-                                            .reduce(|a, b| a + delim + &b)
-                                            .unwrap_or_default();
-
-                                        if quote_args && !quote_individually {
-                                            replaced.push_str(&quote_shell_arg(&expanded));
-                                        } else {
-                                            replaced.push_str(&expanded);
-                                        }
-                                    } else {
-                                        log::warn!("Failed to build multi-item field range from {content}");
-                                        let _ = write!(replaced, "{{{s}}}");
-                                    }
-                                } else if let Some(range) = FieldRange::from_str(stripped) {
-                                    let replacement =
-                                        get_string_by_field(delimiter, &item_text, &range).unwrap_or_default();
-                                    replaced.push_str(&escape_arg(replacement, true));
-                                } else {
-                                    log::warn!("Failed to build field range from {content}");
-                                    let _ = write!(replaced, "{{{s}}}");
-                                }
-                            }
-                        }
-
-                        content.clear();
-                        inside = false;
-                    } else {
-                        content.push(c);
+    let mut res = String::new();
+    for part in template::parse(pattern, replstr) {
+        match part {
+            Part::Literal(s) => res.push_str(s),
+            Part::Query => res.push_str(&quote(query, false)),
+            Part::QueryField(fields) => {
+                let field = query_fields(query, &fields.ranges);
+                res.push_str(&quote(if fields.keep_space { &field } else { field.trim() }, false));
+            }
+            Part::CommandQuery => res.push_str(&quote(command_query, false)),
+            Part::Items {
+                source,
+                value,
+                raw,
+                separator,
+            } => {
+                let matched_items;
+                let mut items: Vec<_> = match source {
+                    Source::Current => Vec::new(),
+                    Source::Selected => selected.clone().collect(),
+                    Source::Matched => {
+                        matched_items = matched();
+                        matched_items.iter().collect()
                     }
-                } else if c == '{' {
-                    inside = true;
+                };
+                if items.is_empty() && source != Source::Matched {
+                    items.extend(current);
+                }
+                let values: Vec<_> = items.into_iter().map(|item| expand(item, &value)).collect();
+                if let Some(separator) = separator {
+                    res.push_str(&quote(&values.join(separator), raw));
+                } else if values.is_empty() && source != Source::Matched {
+                    res.push_str(&quote("", raw));
                 } else {
-                    replaced.push(c);
+                    let raw = raw || value == Value::Index;
+                    let args: Vec<_> = values.iter().map(|value| quote(value, raw)).collect();
+                    res.push_str(&args.join(" "));
                 }
             }
-            if inside {
-                // No closing brace before the next `{` or replstr: this is not a placeholder but
-                // a part of the command, e.g. `docker ps --format '{{.Names}}'` or `{ cat {}; }`
-                replaced.push('{');
-                replaced.push_str(&content);
-            }
         }
-        replaced_parts.push(replaced);
     }
+    res
+}
 
-    // Join back the replstr parts into the res
-    replaced_parts
-        .into_iter()
-        .reduce(|a: String, b| a + &escaped_item + &b)
-        .unwrap_or_default()
+/// Joins the fields with the delimiters that follow them, except the last one.
+fn item_fields(text: &str, delimiter: &Regex, ranges: &[FieldRange]) -> String {
+    if let [range] = ranges {
+        return get_string_by_field(delimiter, text, range)
+            .unwrap_or_default()
+            .to_string();
+    }
+    let mut fields = parse_transform_fields(delimiter, text, ranges);
+    if let Some(last) = delimiter.find_iter(&fields).last()
+        && last.end() == fields.len()
+    {
+        fields.truncate(last.start());
+    }
+    fields
+}
+
+/// Joins the words of the query, with the whitespace that follows them.
+fn query_fields(query: &str, ranges: &[FieldRange]) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\t\n ]+[\t\n ]*").unwrap());
+    let words: Vec<_> = WORD.find_iter(query).map(|word| word.as_str()).collect();
+    ranges
+        .iter()
+        .filter_map(|range| range.to_index_pair(words.len()))
+        .flat_map(|(start, end)| &words[start..end])
+        .copied()
+        .collect()
 }
 
 #[cfg(test)]

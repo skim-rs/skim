@@ -91,6 +91,14 @@ insta_test!(preview_plus, ["a", "b", "c"], &["--preview", &common::echo_command(
     @snap;
 });
 
+insta_test!(preview_matched_items, ["ab", "a", "b"], &["--no-sort", "--preview", &common::echo_command("{*:-}")], {
+    @snap;
+    @char 'a';
+    @snap;
+    @char 'b';
+    @snap;
+});
+
 #[cfg(unix)]
 insta_test!(preview_keeps_braces, ["a", "b"], &["--preview", "[ -n {} ] && { echo X{}X; }"], {
     @snap;

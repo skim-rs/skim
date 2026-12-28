@@ -69,7 +69,7 @@ jobs:
             # linker explicitly, using the dev env ilammy/msvc-dev-cmd set up.
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${VCToolsInstallDir}bin\\HostX64\\x64\\link.exe"
           fi
-          for target in ansi_strip field_extract fuzzy_match query_match keymap_parse; do
+          for target in ansi_strip field_extract fuzzy_match query_match keymap_parse template_expand; do
             cargo +nightly fuzz run "$target" --target "$host_target" -- -max_total_time=600
           done
       - name: Upload crash artifacts

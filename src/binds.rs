@@ -9,6 +9,7 @@ use std::ops::{Deref, DerefMut};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eyre::{Result, eyre};
 
+use crate::template::parse_placeholder;
 use crate::tui::actions::{self, Action};
 
 /// Synthetic events that skim fires internally and that can be bound to actions
@@ -414,8 +415,17 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut start = 0;
     let mut parts = Vec::new();
 
+    let mut placeholder_end = 0;
+
     for (index, ch) in value.char_indices() {
+        if index < placeholder_end {
+            continue;
+        }
         match ch {
+            // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
+            '{' if value[index..].starts_with("{+") || parse_placeholder(&value[index..], "").is_some() => {
+                placeholder_end = value[index..].find('}').map_or(0, |len| index + len);
+            }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ if ch == separator && depth == 0 => {
@@ -495,7 +505,7 @@ pub fn parse_action_chain(action_chain: &str) -> Result<Vec<Action>> {
     let mut split = split_top_level(action_chain, '+').into_iter();
 
     while let Some(mut s) = split.next().map(String::from) {
-        if (s.starts_with("if-") || s.ends_with('{'))
+        if s.starts_with("if-")
             && let Some(otherwise) = split.next()
         {
             s += &(String::from("+") + otherwise);

@@ -50,3 +50,10 @@ path = "fuzz_targets/keymap_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "template_expand"
+path = "fuzz_targets/template_expand.rs"
+test = false
+doc = false
+bench = false

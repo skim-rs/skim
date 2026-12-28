@@ -3,7 +3,7 @@
 This directory contains [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz)
 (libFuzzer) targets for skim's hand-written, untrusted-input-facing parsers:
 text that flows in from stdin, `--ansi` sequences, `--nth`/`--with-nth` field
-specs, the search query syntax, and `--bind` key maps. These are exactly the
+specs, the search query syntax, `--bind` key maps, and command templates. These are exactly the
 places where skim does manual byte/char-index bookkeeping on attacker- or
 data-controlled strings, which is the most panic-prone code in the project.
 
@@ -16,6 +16,7 @@ data-controlled strings, which is the most panic-prone code in the project.
 | `fuzzy_match`     | `fuzzy_matcher::{skim, fzy, clangd}` — the fuzzy matching algorithms       |
 | `query_match`     | `Matcher::create_engine_factory` + `DefaultSkimItem` — the full query → engine → match pipeline (exact/regex/AND-OR/fuzzy, with ANSI) |
 | `keymap_parse`    | `binds::KeyMap` — the `--bind` key-map parser                              |
+| `template_expand` | `printf` — the `{}`/`{+1..}`/`{q}` placeholder parser and expansion           |
 
 Each target asserts more than "doesn't panic" where a cheap invariant is
 available (e.g. reported match indices must be valid char indices into the

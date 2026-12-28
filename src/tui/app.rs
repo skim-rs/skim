@@ -252,7 +252,8 @@ impl Widget for &mut App {
                     self.layout.input_area.height.saturating_sub(1)
                 },
         );
-        if res.run_preview {
+        let uses_matched = |cmd: &String| crate::template::uses_matched(cmd, &self.options.replstr);
+        if res.run_preview || (res.items_updated && self.options.preview.as_ref().is_some_and(uses_matched)) {
             self.pending_preview_run = true;
         }
     }
@@ -1712,17 +1713,22 @@ impl App {
     }
 
     /// Expand placeholders in a command string with current app state.
-    /// Replaces {}, {q}, {cq}, {n}, {+}, {+n}, and field patterns.
+    /// Replaces {}, {q}, {cq}, {n}, {+}, {+n}, {*}, and field patterns.
     ///
     /// Note: in command mode, the replstr is replaced by the current query
     #[must_use]
     pub fn expand_cmd(&self, cmd: &str, quote_args: bool) -> String {
-        util::printf(
+        util::expand_template(
             cmd,
             &self.options.delimiter,
             &self.options.replstr,
             &self.item_list.selection.iter(),
-            &self.item_list.selected(),
+            self.item_list.selected().as_ref(),
+            || {
+                let mut items = self.item_list.resolve_all();
+                items.retain(|item| !item.disabled());
+                items
+            },
             &self.input.value,
             &self.input.value,
             quote_args,

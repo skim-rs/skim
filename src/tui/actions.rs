@@ -117,12 +117,9 @@ impl ActionCallback {
 
 fn parse_conditional(arg: Option<String>, constructor: fn(String, Option<String>) -> Action) -> Option<Action> {
     let arg = arg?;
-    let (then, otherwise) = match arg.split_once('+') {
-        Some((then, "")) => (then, None),
-        Some((then, otherwise)) => (then, Some(otherwise.to_string())),
-        None => (arg.as_str(), None),
-    };
-    Some(constructor(then.to_string(), otherwise))
+    let then = crate::binds::split_top_level(&arg, '+')[0];
+    let otherwise = arg[then.len()..].strip_prefix('+').filter(|s| !s.is_empty());
+    Some(constructor(then.to_string(), otherwise.map(String::from)))
 }
 
 /// Documentation for a single entry of the action catalog.
