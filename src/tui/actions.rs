@@ -8,10 +8,9 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 use derive_more::{Debug, Eq, PartialEq};
-use regex::{Captures, Regex};
 
 use super::event::Event;
 
@@ -116,18 +115,10 @@ impl ActionCallback {
     }
 }
 
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"'[^']*'|"[^"]*""#).unwrap());
-
 fn parse_conditional(arg: Option<String>, constructor: fn(String, Option<String>) -> Action) -> Option<Action> {
     let arg = arg?;
-    let mut then = crate::binds::split_top_level(&arg, '+')[0].len();
-    if then == arg.len() {
-        // A quoted parenthesis (`printf '('+up`) can hide the separator
-        let unquoted = QUOTED.replace_all(&arg, |quoted: &Captures| quoted[0].replace(['(', ')'], " "));
-        then = crate::binds::split_top_level(&unquoted, '+')[0].len();
-    }
-    let (then, otherwise) = arg.split_at(then);
-    let otherwise = otherwise.strip_prefix('+').filter(|s| !s.is_empty());
+    let then = crate::binds::split_top_level(&arg, '+')[0];
+    let otherwise = arg[then.len()..].strip_prefix('+').filter(|s| !s.is_empty());
     Some(constructor(then.to_string(), otherwise.map(String::from)))
 }
 
@@ -472,7 +463,9 @@ pub fn parse_action(raw_action: &str) -> Option<Action> {
         Some((act, "")) => action = act,
         Some((act, a)) => {
             action = act;
-            arg = Some(a.trim_end_matches(')').to_string());
+            // `execute(cmd)` has a closing parenthesis, `execute:cmd` does not
+            let is_call = raw_action[act.len()..].starts_with('(');
+            arg = Some(if is_call { a.strip_suffix(')').unwrap_or(a) } else { a }.to_string());
         }
     }
     debug!("parse_action: action={action}, arg={arg:?}");

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `{+FIELD}` expands to the current item when nothing is selected
 - Accept more than one `{+...}` placeholder, and separators such as `{+:,}`, in `--bind` commands without parentheses
+- Keep the closing parentheses of `--bind` commands, e.g. `execute:echo $(date)`
+- Ignore quoted `+` and parentheses when splitting `--bind` action chains, e.g. `execute:printf '('+up`
 
 ## [5.9.0] - 2026-10-27
 

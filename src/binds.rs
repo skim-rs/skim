@@ -414,21 +414,26 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0;
     let mut parts = Vec::new();
-    let mut placeholder_end = 0;
+    let mut skip_to = 0;
 
     for (index, ch) in value.char_indices() {
-        if index < placeholder_end {
+        if index < skip_to {
             continue;
         }
         match ch {
             // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
             '{' => {
                 if let Some((_, len)) = parse_placeholder(&value[index..], "") {
-                    placeholder_end = index + len;
+                    skip_to = index + len;
                 } else if value[index..].starts_with("{+") {
                     // Not a placeholder, but this `+` still belongs to the command
-                    placeholder_end = index + 2;
+                    skip_to = index + 2;
                 }
+            }
+            // Skip quoted text in commands, but not the apostrophe of `it's`. Lists of bindings are
+            // separated by commas and can contain quotes as keys.
+            '\'' | '"' if separator == '+' && !value[..index].ends_with(char::is_alphanumeric) => {
+                skip_to = value[index + 1..].find(ch).map_or(0, |len| index + len + 2);
             }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),

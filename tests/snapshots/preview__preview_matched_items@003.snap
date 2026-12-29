@@ -1,8 +1,8 @@
 ---
 source: tests/preview.rs
-description: "input: items [\"ab\", \"a\", \"b\"]\noptions: --no-sort --preview echo {*:-}\nafter:\n  @char 'b'"
+description: "input: items [\"ab\", \"a\", \"b\"]\noptions: --no-sort --preview echo matches={*:-}\nafter:\n  @char 'b'"
 ---
-"                                        │ab                                     "
+"                                        │matches=ab                             "
 "                                        │                                       "
 "                                        │                                       "
 "                                        │                                       "

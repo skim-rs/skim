@@ -48,18 +48,34 @@ fn unclosed_placeholders_do_not_hide_separators() {
     }
 }
 #[test]
-fn conditional_branches_ignore_quoted_parentheses() {
+fn action_chain_ignores_quoted_separators() {
     for (chain, then, otherwise) in [
         ("execute:printf '('+up", "execute:printf '('", Some("up")),
         ("execute:printf \"(\" {+}+up", "execute:printf \"(\" {+}", Some("up")),
         ("execute:printf '(x)'+up", "execute:printf '(x)'", Some("up")),
+        ("execute:printf 'a+b'+up", "execute:printf 'a+b'", Some("up")),
+        ("execute:printf 'a(b+c)'", "execute:printf 'a(b+c)'", None),
+        (
+            "execute:printf '('+execute:printf ')'",
+            "execute:printf '('",
+            Some("execute:printf ')'"),
+        ),
         // Apostrophes are not always quotes
-        ("execute(it's)+execute(isn't)", "execute(it's)", Some("execute(isn't")),
-        ("reload(a+b)", "reload(a+b", None),
+        ("execute(it's)+execute(isn't)", "execute(it's)", Some("execute(isn't)")),
+        ("execute:echo '+up", "execute:echo '", Some("up")),
+        ("reload(a+b)", "reload(a+b)", None),
     ] {
         assert_eq!(
-            parse_action_chain(&format!("if-query-empty:{chain}")).unwrap(),
-            vec![IfQueryEmpty(then.into(), otherwise.map(String::from))],
+            parse_action_chain(&format!("if-query-empty:{chain}+down")).unwrap(),
+            match otherwise {
+                Some(otherwise) => vec![IfQueryEmpty(then.into(), Some(otherwise.into())), Down(1)],
+                None => vec![IfQueryEmpty(then.into(), Some("down".into()))],
+            },
+            "{chain}"
+        );
+        assert_eq!(
+            parse_action_chain(chain).unwrap().len(),
+            1 + usize::from(otherwise.is_some()),
             "{chain}"
         );
     }
