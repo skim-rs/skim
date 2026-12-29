@@ -94,6 +94,20 @@ fn action_chain_ignores_quoted_separators() {
     }
 }
 #[test]
+fn add_char_in_another_argument_is_not_an_action() {
+    for query in ["add-char:(x)+y", "a+add-char:(x)+y", "if-x:add-char:(x)+y"] {
+        assert_eq!(
+            parse_action_chain(&format!("set-query({query})+up")).unwrap(),
+            vec![SetQuery(query.into()), Up(1)]
+        );
+    }
+    let cmd = "echo add-char:'a+b'";
+    assert_eq!(
+        parse_action_chain(&format!("execute:{cmd}+up")).unwrap(),
+        vec![Execute(cmd.into()), Up(1)]
+    );
+}
+#[test]
 fn add_char_accepts_quotes_and_parentheses() {
     assert_eq!(
         parse_action_chain("add-char:\"+add-char(')+add-char(()+add-char())+add-char:)").unwrap(),

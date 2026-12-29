@@ -423,6 +423,15 @@ fn quoted_len(s: &str, quote: char) -> Option<usize> {
     None
 }
 
+/// Whether the next character is the argument of `add-char`, as an action or in an `if-` condition.
+fn ends_with_add_char(action: &str) -> bool {
+    let action = match action.split_once([':', '(']) {
+        Some((condition, then)) if condition.starts_with("if-") => then,
+        _ => action,
+    };
+    matches!(action, "add-char:" | "add-char(")
+}
+
 pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0;
@@ -434,7 +443,7 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
             continue;
         }
         match ch {
-            _ if ch != separator && ["add-char:", "add-char("].iter().any(|s| value[..index].ends_with(s)) => {}
+            '\'' | '"' | '(' | ')' if separator == '+' && ends_with_add_char(&value[start..index]) => {}
             // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
             '{' => {
                 if let Some((_, len)) = parse_placeholder(&value[index..], "") {
