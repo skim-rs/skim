@@ -410,15 +410,15 @@ where
     res
 }
 
-/// Length of the quoted text at the start of `s`, or `None` if it is not closed.
-fn quoted_len(s: &str, quote: char) -> Option<usize> {
+/// Length of the text in `quote`s at the start of `s`, or `None` if it is not closed.
+fn quoted_len(s: &str, quote: char, posix: bool) -> Option<usize> {
     let mut escaped = false;
     for (index, c) in s.char_indices().skip(1) {
         if c == quote && !escaped {
             return Some(index + 1);
         }
         // Like in a shell, a backslash is literal in single quotes
-        escaped = c == '\\' && quote == '"' && !escaped;
+        escaped = posix && c == '\\' && quote == '"' && !escaped;
     }
     None
 }
@@ -448,6 +448,8 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut start = 0;
     let mut parts = Vec::new();
     let mut skip_to = 0;
+    // CMD only has double quotes and no backslash escapes: `"C:\"` is a quoted path
+    let posix = cfg!(not(windows));
 
     for (index, ch) in value.char_indices() {
         if index < skip_to {
@@ -466,20 +468,19 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                 }
             }
             // Lists of bindings are separated by commas and can contain quotes as keys
-            '\\' if separator == '+' && is_in_command(&value[start..index]) => {
-                let next = value[index + 1..].chars().next();
-                // CMD has no backslash escapes: `C:\(x)` is a path
-                if matches!(next, Some('\'' | '"' | '\\')) || (cfg!(not(windows)) && matches!(next, Some('(' | ')'))) {
+            '\\' if posix && separator == '+' && is_in_command(&value[start..index]) => {
+                if value[index + 1..].starts_with(['\'', '"', '\\', '(', ')']) {
                     skip_to = index + 2;
                 }
             }
             // Not the apostrophe of `it's`
             '\'' | '"'
                 if separator == '+'
+                    && (posix || ch == '"')
                     && !value[..index].ends_with(char::is_alphanumeric)
                     && is_in_command(&value[start..index]) =>
             {
-                skip_to = quoted_len(&value[index..], ch).map_or(0, |len| index + len);
+                skip_to = quoted_len(&value[index..], ch, posix).map_or(0, |len| index + len);
             }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),

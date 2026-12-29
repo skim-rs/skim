@@ -47,81 +47,78 @@ fn unclosed_placeholders_do_not_hide_separators() {
         );
     }
 }
+/// Checks a chain of one or two actions, alone and as the branches of a condition.
+fn assert_chain(first: &str, second: Option<&str>) {
+    let chain = second.map_or(first.to_string(), |second| format!("{first}+{second}"));
+    let expected: Vec<_> = [Some(first), second]
+        .into_iter()
+        .flatten()
+        .map(|action| actions::parse_action(action).unwrap())
+        .collect();
+    assert_eq!(parse_action_chain(&chain).unwrap(), expected, "{chain}");
+    assert_eq!(
+        parse_action_chain(&format!("if-query-empty:{chain}")).unwrap(),
+        vec![IfQueryEmpty(first.into(), second.map(String::from))],
+        "{chain}"
+    );
+}
 #[test]
 fn action_chain_ignores_quoted_separators() {
-    for (chain, then, otherwise) in [
-        ("execute:printf '('+up", "execute:printf '('", Some("up")),
-        ("execute:printf \"(\" {+}+up", "execute:printf \"(\" {+}", Some("up")),
-        ("execute:printf '(x)'+up", "execute:printf '(x)'", Some("up")),
-        ("execute:printf 'a+b'+up", "execute:printf 'a+b'", Some("up")),
-        ("execute:printf 'a(b+c)'", "execute:printf 'a(b+c)'", None),
-        (
-            "execute:printf '('+execute:printf ')'",
-            "execute:printf '('",
-            Some("execute:printf ')'"),
-        ),
+    for (first, second) in [
+        (r#"execute:echo "(""#, Some("up")),
+        (r#"execute:echo "(" {+}"#, Some("up")),
+        (r#"execute:echo "(x)""#, Some("up")),
+        (r#"execute:echo "a+b""#, Some("up")),
+        (r#"reload:echo "a+b""#, Some("up")),
+        (r#"execute:echo "a(b+c)""#, None),
+        (r#"execute:echo "(""#, Some(r#"execute:echo ")""#)),
+        (r#"execute:echo ""#, Some("up")),
         // Apostrophes are not always quotes
-        ("execute(it's)+execute(isn't)", "execute(it's)", Some("execute(isn't)")),
-        ("execute:echo '+up", "execute:echo '", Some("up")),
-        ("reload(a+b)", "reload(a+b)", None),
-        // Escaped quotes do not start or end quoted text
-        (
-            r#"execute:printf \"+execute:printf \""#,
-            r#"execute:printf \""#,
-            Some(r#"execute:printf \""#),
-        ),
-        (r#"execute:printf "\"+""#, r#"execute:printf "\"+""#, None),
-        (r#"execute:printf "\\"+up"#, r#"execute:printf "\\""#, Some("up")),
-        (r"execute:printf '\'+up", r"execute:printf '\'", Some("up")),
+        ("execute(it's)", Some("execute(isn't)")),
+        ("reload(a+b)", None),
         // Only commands have quotes
-        ("set-query(\")+set-query(\")", "set-query(\")", Some("set-query(\")")),
-        ("set-header:'+set-header:'", "set-header:'", Some("set-header:'")),
-        ("reload:printf 'a+b'+up", "reload:printf 'a+b'", Some("up")),
-        ("add-char:\"+add-char:\"", "add-char:\"", Some("add-char:\"")),
-        ("add-char(')+add-char(')", "add-char(')", Some("add-char(')")),
-        ("add-char:(+add-char())", "add-char:(", Some("add-char())")),
+        ("set-query(\")", Some("set-query(\")")),
+        ("set-header:'", Some("set-header:'")),
+        ("add-char:\"", Some("add-char:\"")),
+        ("add-char(')", Some("add-char(')")),
+        ("add-char:(", Some("add-char())")),
     ] {
-        assert_eq!(
-            parse_action_chain(&format!("if-query-empty:{chain}+down")).unwrap(),
-            match otherwise {
-                Some(otherwise) => vec![IfQueryEmpty(then.into(), Some(otherwise.into())), Down(1)],
-                None => vec![IfQueryEmpty(then.into(), Some("down".into()))],
-            },
-            "{chain}"
-        );
-        assert_eq!(
-            parse_action_chain(chain).unwrap().len(),
-            1 + usize::from(otherwise.is_some()),
-            "{chain}"
-        );
+        assert_chain(first, second);
     }
 }
-/// `sh` has backslash escapes, but in CMD the backslash is only the path separator.
+#[cfg(not(windows))]
 #[test]
-fn action_chain_parses_escaped_parentheses_like_the_shell() {
-    let commands: &[&str] = if cfg!(windows) {
-        &[r"execute(dir C:\)", r"execute(echo C:\(x)+y)", r"execute:echo C:\(x)"]
-    } else {
-        &[
-            r"execute:printf \(",
-            r"execute:printf \)",
-            r"execute(printf \(\) a+b)",
-            r"execute(printf \) a+b)",
-            r"execute(printf \( a+b)",
-        ]
-    };
-    for cmd in commands {
-        let arg = cmd
-            .strip_prefix("execute:")
-            .or_else(|| cmd.strip_prefix("execute(")?.strip_suffix(')'));
-        assert_eq!(
-            parse_action_chain(&format!("{cmd}+up")).unwrap(),
-            vec![Execute(arg.unwrap().into()), Up(1)]
-        );
-        assert_eq!(
-            parse_action_chain(&format!("if-query-empty:{cmd}+up")).unwrap(),
-            vec![IfQueryEmpty((*cmd).into(), Some("up".into()))]
-        );
+fn action_chain_parses_commands_like_sh() {
+    for (first, second) in [
+        ("execute:printf '('", Some("execute:printf ')'")),
+        ("execute:printf 'a+b'", Some("up")),
+        ("execute:echo '", Some("up")),
+        (r#"execute:printf \""#, Some(r#"execute:printf \""#)),
+        (r#"execute:printf "\"+""#, None),
+        (r#"execute:printf "\\""#, Some("up")),
+        (r"execute:printf '\'", Some("up")),
+        (r"execute:printf \(", Some("up")),
+        (r"execute:printf \)", Some("up")),
+        (r"execute(printf \(\) a+b)", Some("up")),
+        (r"execute(printf \) a+b)", Some("up")),
+        (r"execute(printf \( a+b)", Some("up")),
+    ] {
+        assert_chain(first, second);
+    }
+}
+/// CMD only has double quotes, and the backslash is a path separator.
+#[cfg(windows)]
+#[test]
+fn action_chain_parses_commands_like_cmd() {
+    for (first, second) in [
+        (r"execute(dir C:\)", Some("up")),
+        (r"execute(echo C:\(x)+y)", Some("up")),
+        (r"execute:echo C:\(x)", Some("up")),
+        (r#"execute(dir "C:\")"#, Some(r#"execute(echo "x")"#)),
+        (r#"execute:dir C:\"a+b""#, Some("up")),
+        ("execute(echo ')", Some("execute(echo ')")),
+    ] {
+        assert_chain(first, second);
     }
 }
 #[test]
@@ -132,7 +129,7 @@ fn add_char_in_another_argument_is_not_an_action() {
             vec![SetQuery(query.into()), Up(1)]
         );
     }
-    let cmd = "echo add-char:'a+b'";
+    let cmd = r#"echo add-char:"a+b""#;
     assert_eq!(
         parse_action_chain(&format!("execute:{cmd}+up")).unwrap(),
         vec![Execute(cmd.into()), Up(1)]
