@@ -2711,6 +2711,22 @@ fn new_results_refresh_item_previews_that_use_them() {
     assert!(app.pending_preview_run);
 }
 
+/// Nothing is matched yet with `--min-query-length`, and there is no current item.
+#[test]
+fn matched_previews_run_on_the_first_render() {
+    for (preview, runs) in [("echo {*}", true), ("echo {}", false)] {
+        let mut app = App::default();
+        app.options.preview = Some(preview.to_string());
+        app.last_preview_spawn = past_instant(Duration::from_secs(1));
+        let _ = render(&mut app, 80, 24);
+        assert_eq!(app.pending_preview_run, runs, "{preview}");
+
+        app.run_preview(&mut test_tui()).unwrap();
+        let _ = render(&mut app, 80, 24);
+        assert!(!app.pending_preview_run, "{preview}");
+    }
+}
+
 /// `--min-query-length` clears the list without a new matcher result.
 #[test]
 fn cleared_list_refreshes_matched_previews_once() {

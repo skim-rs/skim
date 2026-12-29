@@ -682,8 +682,7 @@ impl App {
             Some(len) => items_updated || len != self.item_list.len(),
             // Without a current item, only the global command can run
             None => {
-                items_updated
-                    && self.item_list.selected().is_none()
+                self.item_list.selected().is_none()
                     && self.options.preview.as_ref().is_some_and(|cmd| self.uses_matched(cmd))
             }
         }

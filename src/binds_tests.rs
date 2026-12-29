@@ -73,7 +73,16 @@ fn action_chain_ignores_quoted_separators() {
         (r#"execute:printf "\"+""#, r#"execute:printf "\"+""#, None),
         (r#"execute:printf "\\"+up"#, r#"execute:printf "\\""#, Some("up")),
         (r"execute:printf '\'+up", r"execute:printf '\'", Some("up")),
-        // The argument of `add-char` is not a command
+        // Escaped parentheses do not start or end a group
+        (r"execute:printf \(+up", r"execute:printf \(", Some("up")),
+        (r"execute:printf \)+up", r"execute:printf \)", Some("up")),
+        (r"execute(printf \(\) a+b)+up", r"execute(printf \(\) a+b)", Some("up")),
+        // ... but Windows paths can end with a backslash
+        (r"execute(dir C:\)+up", r"execute(dir C:\)", Some("up")),
+        // Only commands have quotes
+        ("set-query(\")+set-query(\")", "set-query(\")", Some("set-query(\")")),
+        ("set-header:'+set-header:'", "set-header:'", Some("set-header:'")),
+        ("reload:printf 'a+b'+up", "reload:printf 'a+b'", Some("up")),
         ("add-char:\"+add-char:\"", "add-char:\"", Some("add-char:\"")),
         ("add-char(')+add-char(')", "add-char(')", Some("add-char(')")),
         ("add-char:(+add-char())", "add-char:(", Some("add-char())")),

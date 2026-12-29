@@ -423,13 +423,24 @@ fn quoted_len(s: &str, quote: char) -> Option<usize> {
     None
 }
 
-/// Whether the next character is the argument of `add-char`, as an action or in an `if-` condition.
-fn ends_with_add_char(action: &str) -> bool {
-    let action = match action.split_once([':', '(']) {
-        Some((condition, then)) if condition.starts_with("if-") => then,
-        _ => action,
-    };
-    matches!(action, "add-char:" | "add-char(")
+/// Name and argument of the action in `s`, or of the action that runs if its `if-` condition is met.
+fn action_and_arg(s: &str) -> Option<(&str, &str)> {
+    let (name, arg) = s.split_once([':', '('])?;
+    if name.starts_with("if-") {
+        arg.split_once([':', '('])
+    } else {
+        Some((name, arg))
+    }
+}
+
+/// Whether `s` ends in a shell command, which can have quotes and escapes.
+fn is_in_command(s: &str) -> bool {
+    action_and_arg(s).is_some_and(|(name, _)| {
+        matches!(
+            name,
+            "execute" | "execute-silent" | "reload" | "set-cmd" | "set-preview-cmd"
+        )
+    })
 }
 
 pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
@@ -437,13 +448,15 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut start = 0;
     let mut parts = Vec::new();
     let mut skip_to = 0;
+    let mut escaped_depth = 0_u32;
 
     for (index, ch) in value.char_indices() {
         if index < skip_to {
             continue;
         }
         match ch {
-            '\'' | '"' | '(' | ')' if separator == '+' && ends_with_add_char(&value[start..index]) => {}
+            '\'' | '"' | '(' | ')'
+                if separator == '+' && action_and_arg(&value[start..index]) == Some(("add-char", "")) => {}
             // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
             '{' => {
                 if let Some((_, len)) = parse_placeholder(&value[index..], "") {
@@ -453,9 +466,28 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                     skip_to = index + 2;
                 }
             }
-            // Skip quoted text in commands, but not `\"` or the apostrophe of `it's`. Lists of bindings
-            // are separated by commas and can contain quotes as keys.
-            '\'' | '"' if separator == '+' && !value[..index].ends_with(|c: char| c == '\\' || c.is_alphanumeric()) => {
+            // Lists of bindings are separated by commas and can contain quotes as keys
+            '\\' if separator == '+' && is_in_command(&value[start..index]) => {
+                match value[index + 1..].chars().next() {
+                    Some('\'' | '"' | '\\') => skip_to = index + 2,
+                    Some('(') => {
+                        escaped_depth += 1;
+                        skip_to = index + 2;
+                    }
+                    // Without `\(`, this can be the end of `execute(dir C:\)`
+                    Some(')') if escaped_depth > 0 => {
+                        escaped_depth -= 1;
+                        skip_to = index + 2;
+                    }
+                    _ => {}
+                }
+            }
+            // Not the apostrophe of `it's`
+            '\'' | '"'
+                if separator == '+'
+                    && !value[..index].ends_with(char::is_alphanumeric)
+                    && is_in_command(&value[start..index]) =>
+            {
                 skip_to = quoted_len(&value[index..], ch).map_or(0, |len| index + len);
             }
             '(' => depth += 1,
@@ -463,6 +495,7 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
             _ if ch == separator && depth == 0 => {
                 parts.push(&value[start..index]);
                 start = index + ch.len_utf8();
+                escaped_depth = 0;
             }
             _ => {}
         }
