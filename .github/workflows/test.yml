@@ -390,10 +390,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check all required jobs succeeded
+        env:
+          NEEDS: ${{ toJson(needs) }}
+        # A job that never gets a runner is `abandoned`, not `cancelled`: only accept known good results.
         run: |
-          echo "${{ toJson(needs) }}"
-          if [[ "${{ contains(needs.*.result, 'failure') }}" == "true" || "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
-            echo "One or more required jobs failed or were cancelled."
+          echo "$NEEDS"
+          if ! jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null; then
+            echo "One or more required jobs did not succeed."
             exit 1
           fi
           echo "All required jobs passed."
