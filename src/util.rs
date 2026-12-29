@@ -1,7 +1,7 @@
 use crate::field::{FieldRange, get_string_by_field, parse_transform_fields};
 use crate::helper::item::strip_ansi_text;
 use crate::item::MatchedItem;
-use crate::template::{self, Part, Source, Value};
+use crate::template::{self, Fields, Part, Source, Value};
 use regex::Regex;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -182,14 +182,20 @@ pub(crate) fn expand_template<'a>(
         let s = s.replace('\0', "\\0");
         if quote_args && !raw { quote_shell_arg(&s) } else { s }
     };
+    // Like fzf, trim command arguments but not the program's own output
+    let trim = |field: String, fields: &Fields| {
+        if quote_args && !fields.keep_space {
+            field.trim().to_string()
+        } else {
+            field
+        }
+    };
     let expand = |item: &MatchedItem, value: &Value| match value {
         Value::Text => strip_ansi_text(&item.output()),
         Value::Index => item.index.to_string(),
         Value::Field(fields) => {
             let field = item_fields(&strip_ansi_text(&item.output()), delimiter, &fields.ranges);
-            // Like fzf, trim command arguments but not the program's own output
-            let trim = quote_args && !fields.keep_space;
-            if trim { field.trim().to_string() } else { field }
+            trim(field, fields)
         }
     };
 
@@ -199,8 +205,8 @@ pub(crate) fn expand_template<'a>(
             Part::Literal(s) => res.push_str(s),
             Part::Query => res.push_str(&quote(query, false)),
             Part::QueryField(fields) => {
-                let field = query_fields(query, &fields.ranges);
-                res.push_str(&quote(if fields.keep_space { &field } else { field.trim() }, false));
+                let field = trim(query_fields(query, &fields.ranges), &fields);
+                res.push_str(&quote(&field, false));
             }
             Part::CommandQuery => res.push_str(&quote(command_query, false)),
             Part::Items {
@@ -239,18 +245,11 @@ pub(crate) fn expand_template<'a>(
 
 /// Joins the fields with the delimiters that follow them, except the last one.
 fn item_fields(text: &str, delimiter: &Regex, ranges: &[FieldRange]) -> String {
-    if let [range] = ranges {
-        return get_string_by_field(delimiter, text, range)
-            .unwrap_or_default()
-            .to_string();
-    }
-    let mut fields = parse_transform_fields(delimiter, text, ranges);
-    if let Some(last) = delimiter.find_iter(&fields).last()
-        && last.end() == fields.len()
-    {
-        fields.truncate(last.start());
-    }
-    fields
+    let field = |range| get_string_by_field(delimiter, text, range);
+    let Some(last) = ranges.iter().rposition(|range| field(range).is_some()) else {
+        return String::new();
+    };
+    parse_transform_fields(delimiter, text, &ranges[..last]) + field(&ranges[last]).unwrap_or_default()
 }
 
 /// Joins the words of the query, with the whitespace that follows them.

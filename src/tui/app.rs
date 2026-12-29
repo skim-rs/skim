@@ -252,8 +252,7 @@ impl Widget for &mut App {
                     self.layout.input_area.height.saturating_sub(1)
                 },
         );
-        let uses_matched = |cmd: &String| crate::template::uses_matched(cmd, &self.options.replstr);
-        if res.run_preview || (res.items_updated && self.options.preview.as_ref().is_some_and(uses_matched)) {
+        if res.run_preview || (res.items_updated && self.preview_uses_matched()) {
             self.pending_preview_run = true;
         }
     }
@@ -668,6 +667,14 @@ impl App {
         }
     }
 
+    /// Whether the preview command depends on the list of matched items
+    fn preview_uses_matched(&self) -> bool {
+        self.options
+            .preview
+            .as_ref()
+            .is_some_and(|cmd| crate::template::uses_matched(cmd, &self.options.replstr))
+    }
+
     #[allow(clippy::too_many_lines)]
     fn run_preview<B: Backend>(&mut self, tui: &mut Tui<B>) -> Result<()>
     where
@@ -686,6 +693,11 @@ impl App {
 
         self.pending_preview_run = false;
         self.last_preview_spawn = now;
+
+        #[cfg(feature = "image")]
+        let quote_cmd = self.options.image.is_none();
+        #[cfg(not(feature = "image"))]
+        let quote_cmd = true;
 
         if let Some(preview_opt) = &self.options.preview
             && let Some(item) = self.item_list.selected()
@@ -712,10 +724,6 @@ impl App {
                 preview,
                 ItemPreview::Global | ItemPreview::Command(_) | ItemPreview::CommandWithPos(_, _)
             );
-            #[cfg(feature = "image")]
-            let quote_cmd = self.options.image.is_none();
-            #[cfg(not(feature = "image"))]
-            let quote_cmd = true;
             match preview {
                 ItemPreview::Command(cmd) => {
                     let (env, unset) = self.child_env_snapshot(None);
@@ -777,6 +785,13 @@ impl App {
             if preview_ready {
                 let _ = tui.queue_event(Event::PreviewReady);
             }
+        } else if let Some(cmd) = &self.options.preview
+            && self.preview_uses_matched()
+        {
+            // Like fzf, `{*}` does not need a current item
+            let (env, unset) = self.child_env_snapshot(None);
+            self.preview
+                .spawn(tui, &self.expand_shell_cmd(cmd, quote_cmd)?, &env, &unset)?;
         } else if let Some(cb) = &self.options.preview_fn {
             let selection: Vec<Arc<dyn SkimItem>>;
             if self.options.multi {

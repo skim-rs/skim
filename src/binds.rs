@@ -414,7 +414,6 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0;
     let mut parts = Vec::new();
-
     let mut placeholder_end = 0;
 
     for (index, ch) in value.char_indices() {
@@ -423,8 +422,13 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
         }
         match ch {
             // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
-            '{' if value[index..].starts_with("{+") || parse_placeholder(&value[index..], "").is_some() => {
-                placeholder_end = value[index..].find('}').map_or(0, |len| index + len);
+            '{' => {
+                if let Some((_, len)) = parse_placeholder(&value[index..], "") {
+                    placeholder_end = index + len;
+                } else if value[index..].starts_with("{+") {
+                    // Not a placeholder, but this `+` still belongs to the command
+                    placeholder_end = index + 2;
+                }
             }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),

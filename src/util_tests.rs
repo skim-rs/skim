@@ -464,6 +464,14 @@ fn test_printf_multiple_fields() {
     ] {
         assert_eq!(expand(pattern), expected, "{pattern}");
     }
+
+    // The content of a field can match the delimiter once it is out of its context
+    let delimiter = Regex::new("^b|,").unwrap();
+    for pattern in ["{2}", "{9,2}", "{2,9}"] {
+        let current = Some(make_item("a,b"));
+        let expanded = printf(pattern, &delimiter, "{}", &[].iter(), &current, "", "", false);
+        assert_eq!(expanded, "b", "{pattern}");
+    }
 }
 
 #[test]
@@ -495,6 +503,9 @@ fn test_printf_query_fields() {
         );
     }
     assert_eq!(expand("{q:1}", ""), quote_shell_arg(""));
+    // Like the item fields, only trimmed in commands
+    let output = printf("{q:1}", &delimiter, "{}", &[].iter(), &None, "foo bar", "", false);
+    assert_eq!(output, "foo ");
 }
 
 #[test]

@@ -36,6 +36,35 @@ fn action_chain_keeps_placeholders() {
     );
 }
 #[test]
+fn unclosed_placeholders_do_not_hide_separators() {
+    let keymap = KeyMap::from("ctrl-a:execute(echo {+),ctrl-b:execute(echo {})");
+    assert_eq!(keymap[&parse_key("ctrl-a").unwrap()], vec![Execute("echo {+".into())]);
+    assert_eq!(keymap[&parse_key("ctrl-b").unwrap()], vec![Execute("echo {}".into())]);
+    for cmd in ["printf '{+literal'", "echo {+zz}"] {
+        assert_eq!(
+            parse_action_chain(&format!("execute:{cmd}+up")).unwrap(),
+            vec![Execute(cmd.into()), Up(1)]
+        );
+    }
+}
+#[test]
+fn conditional_branches_ignore_quoted_parentheses() {
+    for (chain, then, otherwise) in [
+        ("execute:printf '('+up", "execute:printf '('", Some("up")),
+        ("execute:printf \"(\" {+}+up", "execute:printf \"(\" {+}", Some("up")),
+        ("execute:printf '(x)'+up", "execute:printf '(x)'", Some("up")),
+        // Apostrophes are not always quotes
+        ("execute(it's)+execute(isn't)", "execute(it's)", Some("execute(isn't")),
+        ("reload(a+b)", "reload(a+b", None),
+    ] {
+        assert_eq!(
+            parse_action_chain(&format!("if-query-empty:{chain}")).unwrap(),
+            vec![IfQueryEmpty(then.into(), otherwise.map(String::from))],
+            "{chain}"
+        );
+    }
+}
+#[test]
 fn documented_key_names_parse() {
     for (name, code) in [
         ("del", KeyCode::Delete),

@@ -97,6 +97,8 @@ insta_test!(preview_matched_items, ["ab", "a", "b"], &["--no-sort", "--preview",
     @snap;
     @char 'b';
     @snap;
+    @char 'z';
+    @snap;
 });
 
 #[cfg(unix)]
