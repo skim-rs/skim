@@ -410,6 +410,19 @@ where
     res
 }
 
+/// Length of the quoted text at the start of `s`, or `None` if it is not closed.
+fn quoted_len(s: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    for (index, c) in s.char_indices().skip(1) {
+        if c == quote && !escaped {
+            return Some(index + 1);
+        }
+        // Like in a shell, a backslash is literal in single quotes
+        escaped = c == '\\' && quote == '"' && !escaped;
+    }
+    None
+}
+
 pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0;
@@ -421,6 +434,7 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
             continue;
         }
         match ch {
+            _ if ch != separator && ["add-char:", "add-char("].iter().any(|s| value[..index].ends_with(s)) => {}
             // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
             '{' => {
                 if let Some((_, len)) = parse_placeholder(&value[index..], "") {
@@ -430,10 +444,10 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                     skip_to = index + 2;
                 }
             }
-            // Skip quoted text in commands, but not the apostrophe of `it's`. Lists of bindings are
-            // separated by commas and can contain quotes as keys.
-            '\'' | '"' if separator == '+' && !value[..index].ends_with(char::is_alphanumeric) => {
-                skip_to = value[index + 1..].find(ch).map_or(0, |len| index + len + 2);
+            // Skip quoted text in commands, but not `\"` or the apostrophe of `it's`. Lists of bindings
+            // are separated by commas and can contain quotes as keys.
+            '\'' | '"' if separator == '+' && !value[..index].ends_with(|c: char| c == '\\' || c.is_alphanumeric()) => {
+                skip_to = quoted_len(&value[index..], ch).map_or(0, |len| index + len);
             }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),

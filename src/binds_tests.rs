@@ -64,6 +64,19 @@ fn action_chain_ignores_quoted_separators() {
         ("execute(it's)+execute(isn't)", "execute(it's)", Some("execute(isn't)")),
         ("execute:echo '+up", "execute:echo '", Some("up")),
         ("reload(a+b)", "reload(a+b)", None),
+        // Escaped quotes do not start or end quoted text
+        (
+            r#"execute:printf \"+execute:printf \""#,
+            r#"execute:printf \""#,
+            Some(r#"execute:printf \""#),
+        ),
+        (r#"execute:printf "\"+""#, r#"execute:printf "\"+""#, None),
+        (r#"execute:printf "\\"+up"#, r#"execute:printf "\\""#, Some("up")),
+        (r"execute:printf '\'+up", r"execute:printf '\'", Some("up")),
+        // The argument of `add-char` is not a command
+        ("add-char:\"+add-char:\"", "add-char:\"", Some("add-char:\"")),
+        ("add-char(')+add-char(')", "add-char(')", Some("add-char(')")),
+        ("add-char:(+add-char())", "add-char:(", Some("add-char())")),
     ] {
         assert_eq!(
             parse_action_chain(&format!("if-query-empty:{chain}+down")).unwrap(),
@@ -79,6 +92,13 @@ fn action_chain_ignores_quoted_separators() {
             "{chain}"
         );
     }
+}
+#[test]
+fn add_char_accepts_quotes_and_parentheses() {
+    assert_eq!(
+        parse_action_chain("add-char:\"+add-char(')+add-char(()+add-char())+add-char:)").unwrap(),
+        ['"', '\'', '(', ')', ')'].map(AddChar)
+    );
 }
 #[test]
 fn documented_key_names_parse() {
