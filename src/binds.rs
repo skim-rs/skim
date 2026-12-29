@@ -473,9 +473,12 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                     skip_to = index + 2;
                 }
             }
-            // Not the apostrophe of `it's`
+            // Not the apostrophe of `it's`, nor a quote in a comment. In a group, only the parentheses
+            // count: this is not a shell parser, and quotes can be nested there (`"$(echo "a")"`).
             '\'' | '"'
                 if separator == '+'
+                    && depth == 0
+                    && !value[start..index].contains(" #")
                     && (posix || ch == '"')
                     && !value[..index].ends_with(char::is_alphanumeric)
                     && is_in_command(&value[start..index]) =>

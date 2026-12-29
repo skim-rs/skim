@@ -102,6 +102,10 @@ fn action_chain_parses_commands_like_sh() {
         (r"execute(printf \(\) a+b)", Some("up")),
         (r"execute(printf \) a+b)", Some("up")),
         (r"execute(printf \( a+b)", Some("up")),
+        // Quotes in a group are not parsed: they can be nested or in a comment
+        (r#"execute(echo ok # ")"#, Some(r#"execute(echo "two")"#)),
+        (r#"execute(echo "$(printf ")+(")")"#, Some("up")),
+        (r#"execute:echo ok # ""#, Some(r#"execute:echo "two""#)),
     ] {
         assert_chain(first, second);
     }
