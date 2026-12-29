@@ -468,3 +468,54 @@ fn ghost_text_shows_only_on_empty_query() {
     input.insert('x');
     assert!(row(&mut input).starts_with("> x "));
 }
+
+#[test]
+fn multibyte_word_deletion_and_navigation() {
+    // Alt+Backspace (`delete_backward_word`) on multibyte UTF-8 text.
+    let mut input = Input::default();
+    input.insert_str("한글 테스트");
+    assert_eq!(input.delete_backward_word(), "테스트");
+    assert_eq!(input.value, "한글 ");
+    assert_eq!(input.cursor_pos as usize, "한글 ".len());
+
+    // Ctrl+W (`delete_backward_to_whitespace`) on multibyte UTF-8 text with punctuation & trailing spaces.
+    let mut input = Input::default();
+    input.insert_str("한글 테스트...  ");
+    assert_eq!(input.delete_backward_to_whitespace(), "테스트...  ");
+    assert_eq!(input.value, "한글 ");
+    assert_eq!(input.cursor_pos as usize, "한글 ".len());
+
+    // Alt+D (`delete_forward_word`) on multibyte UTF-8 text from start and from a mid-string multibyte offset.
+    let mut input = Input::default();
+    input.insert_str("한글   테스트");
+    input.move_cursor_to(u16::try_from("한글".len()).unwrap());
+    assert_eq!(input.delete_forward_word(), "   테스트");
+    assert_eq!(input.value, "한글");
+    input.move_cursor_to(0);
+    assert_eq!(input.delete_forward_word(), "한글");
+    assert_eq!(input.value, "");
+
+    // Word navigation (`move_cursor_backward_word` / `move_cursor_forward_word`).
+    let mut input = Input::default();
+    input.insert_str("中文 ..测试");
+    input.move_cursor_backward_word();
+    assert_eq!(input.cursor_pos as usize, "中文 ..".len());
+    input.move_cursor_backward_word();
+    assert_eq!(input.cursor_pos, 0);
+    input.move_cursor_forward_word();
+    assert_eq!(input.cursor_pos as usize, "中文".len());
+    input.move_cursor_forward_word();
+    assert_eq!(input.cursor_pos as usize, "中文 ..测试".len());
+}
+
+#[test]
+fn delete_backward_multibyte_keeps_cursor_at_deleted_char_position() {
+    let mut input = Input::default();
+    input.insert_str("a中文bc");
+    input.move_cursor_to(u16::try_from("a中文".len()).unwrap());
+    assert_eq!(input.delete(-1), Some('文'));
+    assert_eq!(input.value, "a中bc");
+    assert_eq!(input.cursor_pos as usize, "a中".len());
+    input.insert('!');
+    assert_eq!(input.value, "a中!bc");
+}
