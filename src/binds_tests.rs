@@ -107,6 +107,7 @@ fn action_chain_parses_commands_like_sh() {
         (r#"execute:echo ok # ""#, Some(r#"execute:echo "two""#)),
         ("execute:echo '( #' 'a+b)'", Some("up")),
         ("execute:echo a#'b+c'", Some("up")),
+        ("execute:printf '(';\t# it's\nprintf 'a+b)'", Some("up")),
     ] {
         assert_chain(first, second);
     }

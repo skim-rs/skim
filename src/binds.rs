@@ -486,6 +486,7 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                     _ => skip_to = quoted_len(&value[index..], ch, posix).map_or(0, |len| index + len),
                 }
             }
+            '\n' => in_comment = false,
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ if ch == separator && depth == 0 => {
