@@ -450,6 +450,7 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut skip_to = 0;
     // CMD only has double quotes and no backslash escapes: `"C:\"` is a quoted path
     let posix = cfg!(not(windows));
+    let mut in_comment = false;
 
     for (index, ch) in value.char_indices() {
         if index < skip_to {
@@ -467,29 +468,30 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                     skip_to = index + 2;
                 }
             }
-            // Lists of bindings are separated by commas and can contain quotes as keys
-            '\\' if posix && separator == '+' && is_in_command(&value[start..index]) => {
-                if value[index + 1..].starts_with(['\'', '"', '\\', '(', ')']) {
-                    skip_to = index + 2;
-                }
-            }
-            // Not the apostrophe of `it's`, nor a quote in a comment. In a group, only the parentheses
-            // count: this is not a shell parser, and quotes can be nested there (`"$(echo "a")"`).
-            '\'' | '"'
-                if separator == '+'
-                    && depth == 0
-                    && !value[start..index].contains(" #")
-                    && (posix || ch == '"')
-                    && !value[..index].ends_with(char::is_alphanumeric)
-                    && is_in_command(&value[start..index]) =>
+            // Shell syntax only matters outside of a group: in `execute(cmd)`, only count the parentheses.
+            // Lists of bindings are separated by commas and can contain quotes as keys.
+            '#' | '\\' | '\'' | '"'
+                if separator == '+' && depth == 0 && !in_comment && is_in_command(&value[start..index]) =>
             {
-                skip_to = quoted_len(&value[index..], ch, posix).map_or(0, |len| index + len);
+                let previous = value[..index].chars().next_back();
+                match ch {
+                    '#' => in_comment = posix && previous.is_some_and(char::is_whitespace),
+                    '\\' => {
+                        if posix && value[index + 1..].starts_with(['\'', '"', '\\', '(', ')']) {
+                            skip_to = index + 2;
+                        }
+                    }
+                    // The apostrophe of `it's`, or not a quote in CMD
+                    _ if previous.is_some_and(char::is_alphanumeric) || (ch == '\'' && !posix) => {}
+                    _ => skip_to = quoted_len(&value[index..], ch, posix).map_or(0, |len| index + len),
+                }
             }
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ if ch == separator && depth == 0 => {
                 parts.push(&value[start..index]);
                 start = index + ch.len_utf8();
+                in_comment = false;
             }
             _ => {}
         }
