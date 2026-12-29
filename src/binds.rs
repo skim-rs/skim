@@ -448,7 +448,6 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut start = 0;
     let mut parts = Vec::new();
     let mut skip_to = 0;
-    let mut escaped_depth = 0_u32;
 
     for (index, ch) in value.char_indices() {
         if index < skip_to {
@@ -468,18 +467,10 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
             }
             // Lists of bindings are separated by commas and can contain quotes as keys
             '\\' if separator == '+' && is_in_command(&value[start..index]) => {
-                match value[index + 1..].chars().next() {
-                    Some('\'' | '"' | '\\') => skip_to = index + 2,
-                    Some('(') => {
-                        escaped_depth += 1;
-                        skip_to = index + 2;
-                    }
-                    // Without `\(`, this can be the end of `execute(dir C:\)`
-                    Some(')') if escaped_depth > 0 => {
-                        escaped_depth -= 1;
-                        skip_to = index + 2;
-                    }
-                    _ => {}
+                let next = value[index + 1..].chars().next();
+                // CMD has no backslash escapes: `C:\(x)` is a path
+                if matches!(next, Some('\'' | '"' | '\\')) || (cfg!(not(windows)) && matches!(next, Some('(' | ')'))) {
+                    skip_to = index + 2;
                 }
             }
             // Not the apostrophe of `it's`
@@ -495,7 +486,6 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
             _ if ch == separator && depth == 0 => {
                 parts.push(&value[start..index]);
                 start = index + ch.len_utf8();
-                escaped_depth = 0;
             }
             _ => {}
         }

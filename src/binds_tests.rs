@@ -73,12 +73,6 @@ fn action_chain_ignores_quoted_separators() {
         (r#"execute:printf "\"+""#, r#"execute:printf "\"+""#, None),
         (r#"execute:printf "\\"+up"#, r#"execute:printf "\\""#, Some("up")),
         (r"execute:printf '\'+up", r"execute:printf '\'", Some("up")),
-        // Escaped parentheses do not start or end a group
-        (r"execute:printf \(+up", r"execute:printf \(", Some("up")),
-        (r"execute:printf \)+up", r"execute:printf \)", Some("up")),
-        (r"execute(printf \(\) a+b)+up", r"execute(printf \(\) a+b)", Some("up")),
-        // ... but Windows paths can end with a backslash
-        (r"execute(dir C:\)+up", r"execute(dir C:\)", Some("up")),
         // Only commands have quotes
         ("set-query(\")+set-query(\")", "set-query(\")", Some("set-query(\")")),
         ("set-header:'+set-header:'", "set-header:'", Some("set-header:'")),
@@ -99,6 +93,34 @@ fn action_chain_ignores_quoted_separators() {
             parse_action_chain(chain).unwrap().len(),
             1 + usize::from(otherwise.is_some()),
             "{chain}"
+        );
+    }
+}
+/// `sh` has backslash escapes, but in CMD the backslash is only the path separator.
+#[test]
+fn action_chain_parses_escaped_parentheses_like_the_shell() {
+    let commands: &[&str] = if cfg!(windows) {
+        &[r"execute(dir C:\)", r"execute(echo C:\(x)+y)", r"execute:echo C:\(x)"]
+    } else {
+        &[
+            r"execute:printf \(",
+            r"execute:printf \)",
+            r"execute(printf \(\) a+b)",
+            r"execute(printf \) a+b)",
+            r"execute(printf \( a+b)",
+        ]
+    };
+    for cmd in commands {
+        let arg = cmd
+            .strip_prefix("execute:")
+            .or_else(|| cmd.strip_prefix("execute(")?.strip_suffix(')'));
+        assert_eq!(
+            parse_action_chain(&format!("{cmd}+up")).unwrap(),
+            vec![Execute(arg.unwrap().into()), Up(1)]
+        );
+        assert_eq!(
+            parse_action_chain(&format!("if-query-empty:{cmd}+up")).unwrap(),
+            vec![IfQueryEmpty((*cmd).into(), Some("up".into()))]
         );
     }
 }
