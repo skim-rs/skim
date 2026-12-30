@@ -519,3 +519,14 @@ fn delete_backward_multibyte_keeps_cursor_at_deleted_char_position() {
     input.insert('!');
     assert_eq!(input.value, "a中!bc");
 }
+
+#[test]
+fn move_cursor_forward_word_clamps_to_char_boundary_at_u16_max() {
+    let mut input = Input::default();
+    input.value = "é".repeat(32_768); // 65,536 bytes; byte 65,535 lies inside the final 'é'
+    input.cursor_pos = 0;
+    input.move_cursor_forward_word();
+    assert!(input.value.is_char_boundary(input.cursor_pos as usize));
+    assert_eq!(input.cursor_pos, 65_534);
+    let _ = input.cursor_pos();
+}
