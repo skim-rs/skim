@@ -193,8 +193,7 @@ impl Input {
         let ch = self.value.remove(pos);
         // Only move cursor if deleting backwards
         if offset < 0 {
-            let cursor = (self.cursor_pos as usize).saturating_sub(ch.len_utf8());
-            self.move_cursor_to(u16::try_from(cursor).unwrap_or(u16::MAX));
+            self.move_cursor_to(u16::try_from(pos).unwrap_or(u16::MAX));
         }
         Some(ch)
     }
