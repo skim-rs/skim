@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.1] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- *(matcher)* Keep the match position when a query has an inverse term (#1265)
+
+### New Contributors
+* @PettingFishV made their first contribution in [#1265](https://github.com/skim-rs/skim/pull/1265)
+
 ## [6.0.0] - 2026-12-30
 
 **This is a breaking release for both CLI and library**, see [MIGRATING.md](./MIGRATING.md) for migrating tips
