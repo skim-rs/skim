@@ -369,6 +369,21 @@ fn pathname_tiebreak_is_not_broken_by_a_non_ascii_directory() {
 }
 
 #[test]
+fn inverse_term_keeps_the_position_tiebreaks() {
+    // `!zzz` excludes nothing here, so it must not change the order either.
+    for (input, option, expected) in [
+        ("x foo\nfoo x\n", "--tiebreak=begin", "foo x\nx foo\n"),
+        ("foo/a\nsrc/lib/foo\n", "--scheme=path", "src/lib/foo\nfoo/a\n"),
+    ] {
+        for query in ["foo", "foo !zzz", "!zzz foo"] {
+            let (code, stdout, stderr) = run_sk_argv(input, &["-e", option, "-f", query], &[]);
+            assert_eq!(code, Some(0), "stderr: {stderr}");
+            assert_eq!(stdout, expected, "{option} {query}");
+        }
+    }
+}
+
+#[test]
 fn select_1_with_output_format() {
     // --output-format renders the selected item through the printf branch.
     let (code, stdout, _) = run_sk("1\\n2\\n3", "--select-1 -q 3 --output-format '{}'");

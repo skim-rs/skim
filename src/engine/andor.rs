@@ -76,23 +76,33 @@ impl AndEngine {
         self
     }
 
-    /// Sums the ranks of the terms, and tags the highlight of the i-th term with group `i`.
-    fn merge_matched_items(items: Vec<MatchResult>) -> MatchResult {
-        let mut rank = crate::Rank {
-            score: 0,
-            begin: i32::MAX,
-            end: i32::MIN,
-            ..items[0].rank
+    /// Sums the scores and takes the widest span.
+    ///
+    /// A term without a matched range (inverse or empty) has no position: its `0..0` must not
+    /// move the span, or the position tiebreaks see every item as matching at 0.
+    fn merge_ranks(acc: Rank, rank: Rank) -> Rank {
+        let (begin, end) = if rank.begin == rank.end {
+            (acc.begin, acc.end)
+        } else if acc.begin == acc.end {
+            (rank.begin, rank.end)
+        } else {
+            (acc.begin.min(rank.begin), acc.end.max(rank.end))
         };
-        let matched_range = items
-            .into_iter()
-            .map(|item| {
-                rank.score = rank.score.saturating_add(item.rank.score);
-                rank.begin = rank.begin.min(item.rank.begin);
-                rank.end = rank.end.max(item.rank.end);
-                item.matched_range
-            })
-            .collect();
+        Rank {
+            score: acc.score.saturating_add(rank.score),
+            begin,
+            end,
+            ..acc
+        }
+    }
+
+    /// Merges the ranks of the terms, and tags the highlight of the i-th term with group `i`.
+    fn merge_matched_items(items: Vec<MatchResult>) -> MatchResult {
+        let first = items[0].rank;
+        let rank = items[1..]
+            .iter()
+            .fold(first, |acc, item| Self::merge_ranks(acc, item.rank));
+        let matched_range = items.into_iter().map(|item| item.matched_range).collect();
         MatchResult { rank, matched_range }
     }
 }
@@ -121,15 +131,7 @@ impl MatchEngine for AndEngine {
     fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
         let mut ranks = self.engines.iter().map(|e| e.match_rank(item));
         let first = ranks.next()??;
-        ranks.try_fold(first, |acc, rank| {
-            let rank = rank?;
-            Some(Rank {
-                score: acc.score.saturating_add(rank.score),
-                begin: acc.begin.min(rank.begin),
-                end: acc.end.max(rank.end),
-                ..acc
-            })
-        })
+        ranks.try_fold(first, |acc, rank| Some(Self::merge_ranks(acc, rank?)))
     }
 }
 

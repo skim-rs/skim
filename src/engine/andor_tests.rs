@@ -73,6 +73,28 @@ fn match_rank_equals_match_item_rank() {
     }
 }
 
+/// An inverse term has no position, so it must not change the span of the other terms.
+#[test]
+fn inverse_term_does_not_move_the_span() {
+    let inverse = |query: &str| -> Box<dyn MatchEngine> {
+        let mut param = ExactMatchingParam::default();
+        param.inverse = true;
+        Box::new(ExactEngine::builder(query, param).build())
+    };
+    let item = "a foo bar".to_string();
+    for (engines, span) in [
+        (vec![exact("foo"), inverse("zzz")], (2, 5)),
+        (vec![inverse("zzz"), exact("foo")], (2, 5)),
+        (vec![exact("bar"), inverse("zzz"), exact("foo")], (2, 9)),
+        (vec![inverse("yyy"), inverse("zzz")], (0, 0)),
+    ] {
+        let engine = AndEngine::builder().engines(engines).build();
+        let rank = engine.match_rank(&item).unwrap();
+        assert_eq!((rank.begin, rank.end), span, "{engine}");
+        assert_eq!(engine.match_item(&item).unwrap().rank, rank, "{engine}");
+    }
+}
+
 #[test]
 fn display_formats_combinators() {
     let or = OrEngine::builder().engines(vec![exact("a")]).build();
