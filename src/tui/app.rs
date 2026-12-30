@@ -144,6 +144,8 @@ pub struct App {
     pub last_preview_spawn: std::time::Instant,
     /// Whether a preview run was debounced and needs to be retried
     pub pending_preview_run: bool,
+    /// Number of matched items when the last preview ran, if its command uses them (`{*}`)
+    matched_preview: Option<usize>,
     #[cfg(unix)]
     popup_zoomed: bool,
     reader_timer: std::time::Instant,
@@ -252,7 +254,7 @@ impl Widget for &mut App {
                     self.layout.input_area.height.saturating_sub(1)
                 },
         );
-        if res.run_preview {
+        if res.run_preview || self.matched_preview_is_stale(res.items_updated) {
             self.pending_preview_run = true;
         }
     }
@@ -314,6 +316,7 @@ impl Default for App {
             layout,
             last_preview_spawn: std::time::Instant::now(),
             pending_preview_run: false,
+            matched_preview: None,
             reader_timer: std::time::Instant::now(),
             items_just_updated: false,
             currently_scrolling: false,
@@ -407,6 +410,7 @@ impl App {
                 .checked_sub(std::time::Duration::from_secs(1))
                 .unwrap(),
             pending_preview_run: false,
+            matched_preview: None,
             currently_scrolling: false,
             last_left_click: std::time::Instant::now()
                 .checked_sub(DOUBLE_CLICK_INTERVAL * 2)
@@ -667,6 +671,23 @@ impl App {
         }
     }
 
+    fn uses_matched(&self, cmd: &str) -> bool {
+        crate::template::uses_matched(cmd, &self.options.replstr)
+    }
+
+    /// Whether the preview shows an old list of matched items.
+    fn matched_preview_is_stale(&self, items_updated: bool) -> bool {
+        match self.matched_preview {
+            // The list can also be cleared without new results
+            Some(len) => items_updated || len != self.item_list.len(),
+            // Without a current item, only the global command can run
+            None => {
+                self.item_list.selected().is_none()
+                    && self.options.preview.as_ref().is_some_and(|cmd| self.uses_matched(cmd))
+            }
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn run_preview<B: Backend>(&mut self, tui: &mut Tui<B>) -> Result<()>
     where
@@ -685,6 +706,12 @@ impl App {
 
         self.pending_preview_run = false;
         self.last_preview_spawn = now;
+        self.matched_preview = None;
+
+        #[cfg(feature = "image")]
+        let quote_cmd = self.options.image.is_none();
+        #[cfg(not(feature = "image"))]
+        let quote_cmd = true;
 
         if let Some(preview_opt) = &self.options.preview
             && let Some(item) = self.item_list.selected()
@@ -711,10 +738,14 @@ impl App {
                 preview,
                 ItemPreview::Global | ItemPreview::Command(_) | ItemPreview::CommandWithPos(_, _)
             );
-            #[cfg(feature = "image")]
-            let quote_cmd = self.options.image.is_none();
-            #[cfg(not(feature = "image"))]
-            let quote_cmd = true;
+            let cmd = match &preview {
+                ItemPreview::Command(cmd) | ItemPreview::CommandWithPos(cmd, _) => Some(cmd),
+                ItemPreview::Global => Some(preview_opt),
+                _ => None,
+            };
+            if cmd.is_some_and(|cmd| self.uses_matched(cmd)) {
+                self.matched_preview = Some(self.item_list.len());
+            }
             match preview {
                 ItemPreview::Command(cmd) => {
                     let (env, unset) = self.child_env_snapshot(None);
@@ -776,6 +807,14 @@ impl App {
             if preview_ready {
                 let _ = tui.queue_event(Event::PreviewReady);
             }
+        } else if let Some(cmd) = &self.options.preview
+            && self.uses_matched(cmd)
+        {
+            // Like fzf, `{*}` does not need a current item
+            self.matched_preview = Some(self.item_list.len());
+            let (env, unset) = self.child_env_snapshot(None);
+            self.preview
+                .spawn(tui, &self.expand_shell_cmd(cmd, quote_cmd)?, &env, &unset)?;
         } else if let Some(cb) = &self.options.preview_fn {
             let selection: Vec<Arc<dyn SkimItem>>;
             if self.options.multi {
@@ -1712,17 +1751,22 @@ impl App {
     }
 
     /// Expand placeholders in a command string with current app state.
-    /// Replaces {}, {q}, {cq}, {n}, {+}, {+n}, and field patterns.
+    /// Replaces {}, {q}, {cq}, {n}, {+}, {+n}, {*}, and field patterns.
     ///
     /// Note: in command mode, the replstr is replaced by the current query
     #[must_use]
     pub fn expand_cmd(&self, cmd: &str, quote_args: bool) -> String {
-        util::printf(
+        util::expand_template(
             cmd,
             &self.options.delimiter,
             &self.options.replstr,
             &self.item_list.selection.iter(),
-            &self.item_list.selected(),
+            self.item_list.selected().as_ref(),
+            || {
+                let mut items = self.item_list.resolve_all();
+                items.retain(|item| !item.disabled());
+                items
+            },
             &self.input.value,
             &self.input.value,
             quote_args,

@@ -2658,6 +2658,97 @@ fn run_preview_debounces_rapid_calls() {
     assert!(app.pending_preview_run);
 }
 
+/// A preview that uses the matched items must follow them, even if the current item stays the same.
+#[test]
+fn new_results_refresh_only_the_previews_that_use_them() {
+    for (preview, refreshed) in [("echo {*}", true), ("echo {}", false)] {
+        let mut app = app_with_items(&["ab", "b"]);
+        app.options.preview = Some(preview.to_string());
+        app.last_preview_spawn = past_instant(Duration::from_secs(1));
+        app.run_preview(&mut test_tui()).unwrap();
+        app.input.value = "a".to_string();
+        app.restart_matcher(true);
+        while !app.matcher_control.stopped() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let _ = render(&mut app, 80, 24);
+
+        assert_eq!(app.item_list.selected().unwrap().text(), "ab");
+        assert_eq!(app.expand_cmd("{*}", false), "ab");
+        assert_eq!(app.pending_preview_run, refreshed, "{preview}");
+    }
+}
+
+/// A [`SkimItem`] whose own preview command uses the matched items.
+#[derive(Debug)]
+struct MatchedPreviewItem;
+impl SkimItem for MatchedPreviewItem {
+    fn text(&self) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Borrowed("a")
+    }
+    fn preview(&self, _: PreviewContext) -> ItemPreview {
+        ItemPreview::Command("echo {*}".to_string())
+    }
+}
+
+#[test]
+fn new_results_refresh_item_previews_that_use_them() {
+    let mut app = app_with_one(Arc::new(MatchedPreviewItem));
+    app.options.preview = Some("ignored".to_string());
+    app.last_preview_spawn = past_instant(Duration::from_secs(1));
+    app.run_preview(&mut test_tui()).unwrap();
+    app.item_pool.append(vec![Arc::new("b".to_string())]);
+    app.restart_matcher(true);
+    while !app.matcher_control.stopped() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.pending_preview_run);
+
+    let _ = render(&mut app, 80, 24);
+
+    assert_eq!(app.item_list.selected().unwrap().text(), "a");
+    assert!(app.pending_preview_run);
+}
+
+/// Nothing is matched yet with `--min-query-length`, and there is no current item.
+#[test]
+fn matched_previews_run_on_the_first_render() {
+    for (preview, runs) in [("echo {*}", true), ("echo {}", false)] {
+        let mut app = App::default();
+        app.options.preview = Some(preview.to_string());
+        app.last_preview_spawn = past_instant(Duration::from_secs(1));
+        let _ = render(&mut app, 80, 24);
+        assert_eq!(app.pending_preview_run, runs, "{preview}");
+
+        app.run_preview(&mut test_tui()).unwrap();
+        let _ = render(&mut app, 80, 24);
+        assert!(!app.pending_preview_run, "{preview}");
+    }
+}
+
+/// `--min-query-length` clears the list without a new matcher result.
+#[test]
+fn cleared_list_refreshes_matched_previews_once() {
+    let mut app = app_with_items(&["a", "b"]);
+    app.options.preview = Some("echo {*}".to_string());
+    app.last_preview_spawn = past_instant(Duration::from_secs(1));
+    let mut tui = test_tui();
+    app.run_preview(&mut tui).unwrap();
+    let _ = render(&mut app, 80, 24);
+    assert!(!app.pending_preview_run);
+
+    app.options.min_query_length = Some(3);
+    app.restart_matcher(true);
+    let _ = render(&mut app, 80, 24);
+    assert!(app.pending_preview_run);
+
+    app.last_preview_spawn = past_instant(Duration::from_secs(1));
+    app.run_preview(&mut tui).unwrap();
+    let _ = render(&mut app, 80, 24);
+    assert!(!app.pending_preview_run);
+}
+
 /// A [`SkimItem`] whose preview is positioned inline text (`TextWithPos`).
 #[derive(Debug)]
 struct PositionedTextItem;

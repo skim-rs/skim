@@ -19,6 +19,136 @@ fn test_parse_action_chain() {
     );
 }
 #[test]
+fn action_chain_keeps_placeholders() {
+    for cmd in [
+        "cp {+} {+n}",
+        "echo {+:,}",
+        "echo {+1:+} {+:)}",
+        "echo {1,3} {*:,} {q:1,2}",
+    ] {
+        let keymap = KeyMap::from(format!("ctrl-a:execute:{cmd}+up,ctrl-b:down").as_str());
+        assert_eq!(keymap[&parse_key("ctrl-a").unwrap()], vec![Execute(cmd.into()), Up(1)]);
+        assert_eq!(keymap[&parse_key("ctrl-b").unwrap()], vec![Down(1)]);
+    }
+    assert_eq!(
+        parse_action_chain("if-query-empty:execute:cp {+} {+n}+up+down").unwrap(),
+        vec![IfQueryEmpty("execute:cp {+} {+n}".into(), Some("up".into())), Down(1)]
+    );
+}
+#[test]
+fn unclosed_placeholders_do_not_hide_separators() {
+    let keymap = KeyMap::from("ctrl-a:execute(echo {+),ctrl-b:execute(echo {})");
+    assert_eq!(keymap[&parse_key("ctrl-a").unwrap()], vec![Execute("echo {+".into())]);
+    assert_eq!(keymap[&parse_key("ctrl-b").unwrap()], vec![Execute("echo {}".into())]);
+    for cmd in ["printf '{+literal'", "echo {+zz}"] {
+        assert_eq!(
+            parse_action_chain(&format!("execute:{cmd}+up")).unwrap(),
+            vec![Execute(cmd.into()), Up(1)]
+        );
+    }
+}
+/// Checks a chain of one or two actions, alone and as the branches of a condition.
+fn assert_chain(first: &str, second: Option<&str>) {
+    let chain = second.map_or(first.to_string(), |second| format!("{first}+{second}"));
+    let expected: Vec<_> = [Some(first), second]
+        .into_iter()
+        .flatten()
+        .map(|action| actions::parse_action(action).unwrap())
+        .collect();
+    assert_eq!(parse_action_chain(&chain).unwrap(), expected, "{chain}");
+    assert_eq!(
+        parse_action_chain(&format!("if-query-empty:{chain}")).unwrap(),
+        vec![IfQueryEmpty(first.into(), second.map(String::from))],
+        "{chain}"
+    );
+}
+#[test]
+fn action_chain_ignores_quoted_separators() {
+    for (first, second) in [
+        (r#"execute:echo "(""#, Some("up")),
+        (r#"execute:echo "(" {+}"#, Some("up")),
+        (r#"execute:echo "(x)""#, Some("up")),
+        (r#"execute:echo "a+b""#, Some("up")),
+        (r#"reload:echo "a+b""#, Some("up")),
+        (r#"execute:echo "a(b+c)""#, None),
+        (r#"execute:echo "(""#, Some(r#"execute:echo ")""#)),
+        (r#"execute:echo ""#, Some("up")),
+        // Apostrophes are not always quotes
+        ("execute(it's)", Some("execute(isn't)")),
+        ("reload(a+b)", None),
+        // Only commands have quotes
+        ("set-query(\")", Some("set-query(\")")),
+        ("set-header:'", Some("set-header:'")),
+        ("add-char:\"", Some("add-char:\"")),
+        ("add-char(')", Some("add-char(')")),
+        ("add-char:(", Some("add-char())")),
+    ] {
+        assert_chain(first, second);
+    }
+}
+#[cfg(not(windows))]
+#[test]
+fn action_chain_parses_commands_like_sh() {
+    for (first, second) in [
+        ("execute:printf '('", Some("execute:printf ')'")),
+        ("execute:printf 'a+b'", Some("up")),
+        ("execute:echo '", Some("up")),
+        (r#"execute:printf \""#, Some(r#"execute:printf \""#)),
+        (r#"execute:printf "\"+""#, None),
+        (r#"execute:printf "\\""#, Some("up")),
+        (r"execute:printf '\'", Some("up")),
+        (r"execute:printf \(", Some("up")),
+        (r"execute:printf \)", Some("up")),
+        (r"execute(printf \(\) a+b)", Some("up")),
+        // Quotes and escapes in a group are not parsed: they can be nested or in a comment
+        (r"execute(echo '\(' ')' a+b)", Some("up")),
+        (r#"execute(echo ok # ")"#, Some(r#"execute(echo "two")"#)),
+        (r#"execute(echo "$(printf ")+(")")"#, Some("up")),
+        (r#"execute:echo ok # ""#, Some(r#"execute:echo "two""#)),
+        ("execute:echo '( #' 'a+b)'", Some("up")),
+        ("execute:echo a#'b+c'", Some("up")),
+        ("execute:printf '(';\t# it's\nprintf 'a+b)'", Some("up")),
+    ] {
+        assert_chain(first, second);
+    }
+}
+/// CMD only has double quotes, and the backslash is a path separator.
+#[cfg(windows)]
+#[test]
+fn action_chain_parses_commands_like_cmd() {
+    for (first, second) in [
+        (r"execute(dir C:\)", Some("up")),
+        (r"execute(echo C:\(x)+y)", Some("up")),
+        (r"execute:echo C:\(x)", Some("up")),
+        (r#"execute(dir "C:\")"#, Some(r#"execute(echo "x")"#)),
+        (r#"execute:dir C:\"a+b""#, Some("up")),
+        ("execute(echo ')", Some("execute(echo ')")),
+    ] {
+        assert_chain(first, second);
+    }
+}
+#[test]
+fn add_char_in_another_argument_is_not_an_action() {
+    for query in ["add-char:(x)+y", "a+add-char:(x)+y", "if-x:add-char:(x)+y"] {
+        assert_eq!(
+            parse_action_chain(&format!("set-query({query})+up")).unwrap(),
+            vec![SetQuery(query.into()), Up(1)]
+        );
+    }
+    let cmd = r#"echo add-char:"a+b""#;
+    assert_eq!(
+        parse_action_chain(&format!("execute:{cmd}+up")).unwrap(),
+        vec![Execute(cmd.into()), Up(1)]
+    );
+}
+#[test]
+fn add_char_accepts_quotes_and_parentheses() {
+    assert_eq!(
+        parse_action_chain("add-char:\"+add-char(')+add-char(()+add-char())+add-char:)").unwrap(),
+        ['"', '\'', '(', ')', ')'].map(AddChar)
+    );
+}
+#[test]
 fn documented_key_names_parse() {
     for (name, code) in [
         ("del", KeyCode::Delete),

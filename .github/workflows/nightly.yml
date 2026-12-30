@@ -16,9 +16,12 @@ jobs:
     runs-on: ${{matrix.runner}}
     timeout-minutes: 90
     strategy:
+      # A crash in one target must not cancel the others.
+      fail-fast: false
       # Not *matrix: Rust has no AddressSanitizer for aarch64-pc-windows-msvc, which the Windows fuzz link needs.
       matrix:
         build: [linux, linux-arm, macos, macos-intel, windows]
+        target: [ansi_strip, field_extract, fuzzy_match, query_match, keymap_parse, template_expand]
         include:
           - build: linux
             runner: ubuntu-latest
@@ -56,7 +59,7 @@ jobs:
           tool: cargo-fuzz@0.13
       - name: Run fuzz targets
         shell: bash
-        # 5 targets * 600s = 50 minutes of fuzzing total per run.
+        # 15 minutes of fuzzing per job (one target on one platform).
         # Force the actual host target: the sanitizer build can't link
         # against a statically-linked libc (e.g. if CARGO_BUILD_TARGET
         # defaults to a musl target elsewhere in the matrix).
@@ -69,13 +72,11 @@ jobs:
             # linker explicitly, using the dev env ilammy/msvc-dev-cmd set up.
             export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${VCToolsInstallDir}bin\\HostX64\\x64\\link.exe"
           fi
-          for target in ansi_strip field_extract fuzzy_match query_match keymap_parse; do
-            cargo +nightly fuzz run "$target" --target "$host_target" -- -max_total_time=600
-          done
+          cargo +nightly fuzz run "${{ matrix.target }}" --target "$host_target" -- -max_total_time=900
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-crashes-${{ matrix.build }}
+          name: fuzz-crashes-${{ matrix.build }}-${{ matrix.target }}
           path: fuzz/artifacts/
           if-no-files-found: ignore

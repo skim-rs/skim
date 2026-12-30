@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking Changes
 
 - Make `SkimWidget` crate-private. Downstream code can no longer import or implement this internal trait, or call its methods.
+- Parse command placeholders like fzf:
+  - A backslash before a placeholder keeps it as is: `\{1..10}` expands to `{1..10}`
+  - Fields are trimmed in commands (but not in `--output-format`). Use `{s1}` to keep the whitespace
+  - Ranges that fzf rejects (`{0}`, `{0..5}`, `{1-2}`, `{-1..2}`) are not changed
+  - `{n}` and `{+...}` expand to an empty argument when there is no item, and `{+n}` is not quoted
+  - `{1,3}` and other new placeholders (see below) are expanded, also where the shell would expand the braces
+- `{+:a:b}` uses `a:b` as the separator, not `b`
+
+### 🚀 Features
+
+- Add fzf placeholders: `{1,3}` (several fields), `{q:1}` (fields of the query), `{*}` (all matched items) and `{r}` (no quotes)
+
+### 🐛 Bug Fixes
+
+- `{+FIELD}` expands to the current item when nothing is selected
+- Accept more than one `{+...}` placeholder, and separators such as `{+:,}`, in `--bind` commands without parentheses
+- Keep the closing parentheses of `--bind` commands, e.g. `execute:echo $(date)`
+- Ignore quoted `+` and parentheses when splitting `--bind` action chains, e.g. `execute:printf '('+up`
 
 ## [5.9.0] - 2026-10-27
 

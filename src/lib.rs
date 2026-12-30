@@ -103,6 +103,7 @@ pub mod reader;
 mod skim;
 mod skim_item;
 pub mod spinlock;
+mod template;
 pub mod theme;
 pub mod thread_pool;
 pub mod tui;
