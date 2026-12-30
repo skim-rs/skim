@@ -9,6 +9,7 @@ use std::ops::{Deref, DerefMut};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eyre::{Result, eyre};
 
+use crate::template::parse_placeholder;
 use crate::tui::actions::{self, Action};
 
 /// Synthetic events that skim fires internally and that can be bound to actions
@@ -409,18 +410,89 @@ where
     res
 }
 
+/// Length of the text in `quote`s at the start of `s`, or `None` if it is not closed.
+fn quoted_len(s: &str, quote: char, posix: bool) -> Option<usize> {
+    let mut escaped = false;
+    for (index, c) in s.char_indices().skip(1) {
+        if c == quote && !escaped {
+            return Some(index + 1);
+        }
+        // Like in a shell, a backslash is literal in single quotes
+        escaped = posix && c == '\\' && quote == '"' && !escaped;
+    }
+    None
+}
+
+/// Name and argument of the action in `s`, or of the action that runs if its `if-` condition is met.
+fn action_and_arg(s: &str) -> Option<(&str, &str)> {
+    let (name, arg) = s.split_once([':', '('])?;
+    if name.starts_with("if-") {
+        arg.split_once([':', '('])
+    } else {
+        Some((name, arg))
+    }
+}
+
+/// Whether `s` ends in a shell command, which can have quotes and escapes.
+fn is_in_command(s: &str) -> bool {
+    action_and_arg(s).is_some_and(|(name, _)| {
+        matches!(
+            name,
+            "execute" | "execute-silent" | "reload" | "set-cmd" | "set-preview-cmd"
+        )
+    })
+}
+
 pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut depth = 0_u32;
     let mut start = 0;
     let mut parts = Vec::new();
+    let mut skip_to = 0;
+    // CMD only has double quotes and no backslash escapes: `"C:\"` is a quoted path
+    let posix = cfg!(not(windows));
+    let mut in_comment = false;
 
     for (index, ch) in value.char_indices() {
+        if index < skip_to {
+            continue;
+        }
         match ch {
+            '\'' | '"' | '(' | ')'
+                if separator == '+' && action_and_arg(&value[start..index]) == Some(("add-char", "")) => {}
+            // Placeholders can contain any separator, e.g. `{+:,}` or `{1,3}`
+            '{' => {
+                if let Some((_, len)) = parse_placeholder(&value[index..], "") {
+                    skip_to = index + len;
+                } else if value[index..].starts_with("{+") {
+                    // Not a placeholder, but this `+` still belongs to the command
+                    skip_to = index + 2;
+                }
+            }
+            // Shell syntax only matters outside of a group: in `execute(cmd)`, only count the parentheses.
+            // Lists of bindings are separated by commas and can contain quotes as keys.
+            '#' | '\\' | '\'' | '"'
+                if separator == '+' && depth == 0 && !in_comment && is_in_command(&value[start..index]) =>
+            {
+                let previous = value[..index].chars().next_back();
+                match ch {
+                    '#' => in_comment = posix && previous.is_some_and(char::is_whitespace),
+                    '\\' => {
+                        if posix && value[index + 1..].starts_with(['\'', '"', '\\', '(', ')']) {
+                            skip_to = index + 2;
+                        }
+                    }
+                    // The apostrophe of `it's`, or not a quote in CMD
+                    _ if previous.is_some_and(char::is_alphanumeric) || (ch == '\'' && !posix) => {}
+                    _ => skip_to = quoted_len(&value[index..], ch, posix).map_or(0, |len| index + len),
+                }
+            }
+            '\n' => in_comment = false,
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ if ch == separator && depth == 0 => {
                 parts.push(&value[start..index]);
                 start = index + ch.len_utf8();
+                in_comment = false;
             }
             _ => {}
         }
@@ -495,7 +567,7 @@ pub fn parse_action_chain(action_chain: &str) -> Result<Vec<Action>> {
     let mut split = split_top_level(action_chain, '+').into_iter();
 
     while let Some(mut s) = split.next().map(String::from) {
-        if (s.starts_with("if-") || s.ends_with('{'))
+        if s.starts_with("if-")
             && let Some(otherwise) = split.next()
         {
             s += &(String::from("+") + otherwise);

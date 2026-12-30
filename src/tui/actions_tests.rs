@@ -341,3 +341,15 @@ fn catalog_marks_arguments_and_bindability() {
     );
     assert!(!entry("suppress").summary().contains('\n'));
 }
+
+#[test]
+fn only_the_closing_parenthesis_of_the_action_is_removed() {
+    for (action, cmd) in [
+        ("execute:echo $(date)", "echo $(date)"),
+        ("execute(echo $(date))", "echo $(date)"),
+        ("execute(echo a)", "echo a"),
+        ("execute(echo a", "echo a"),
+    ] {
+        assert_eq!(parse_action(action), Some(Action::Execute(cmd.into())), "{action}");
+    }
+}

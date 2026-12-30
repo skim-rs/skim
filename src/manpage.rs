@@ -371,6 +371,19 @@ In the `preview` flag, `execute`, `reload`, `set-query`... binds, sk will expand
  item.
 * {+FIELD_INDEX_EXPRESSION} will be expanded to the field index expression run against the {+}
  item(s).
+* {*}, {*n} and {*FIELD_INDEX_EXPRESSION} will be expanded in the same way for all the items that match
+ the query. Long lists can exceed the maximum command length. Not available in `--output-format`.
+* {q:FIELD_INDEX_EXPRESSION} will be expanded to the fields of the query, always separated by whitespace.
+* {+:SEP}, {+n:SEP} and {+FIELD_INDEX_EXPRESSION:SEP} (also with `*`) will be expanded to a single argument, with the
+ values joined by SEP. SEP cannot contain braces.
+
+In commands, leading and trailing whitespace is removed from fields. Use the `s` flag to keep it, e.g. `{s1}`, `{+s2..}` or `{q:s1}`.
+
+Placeholders are quoted. Use the `r` flag to disable this, e.g. `{r}`, `{r1}` or `{+r}`. The shell will then run
+anything that the item contains: do not use it with items that you do not trust.
+
+Put a backslash before a placeholder to keep it as is: `\\{1..10}` will be passed to the shell as `{1..10}`.
+Braces that are not a placeholder are not changed.
 
 Instead of placeholders, child commands can also read the same state from the `SKIM_*`/`FZF_*` variables listed under ENVIRONMENT VARIABLES.
 ",
@@ -383,6 +396,7 @@ skim will expand some expressions between {..}.
 It will expand to the corresponding fields, separated by the `--delimiter|-d` option (see there for details).
 * `{n}` will be the n-th field.
 * `{n..m}` will be the fields from n to m, inclusive, separated by a space
+* `{n,m}` will be the n-th and m-th fields, in this order. Ranges can be used too.
 * `{-n}` will be the n-th, starting from the end, -1 will be the last field etc.
 ",
     );

@@ -109,6 +109,20 @@ fn test_match_or_not_simple() {
 }
 
 #[test]
+fn test_simple_match_preserves_absolute_start_idx() {
+    let matcher = SkimMatcherV2::default();
+    assert_eq!(
+        simple_match(&matcher, "zzzzz_a_x_a_b", "ab", false, true).unwrap().1,
+        vec![10, 12]
+    );
+    let (score_exact, pos_exact) = simple_match(&matcher, "ab", "ab", false, true).unwrap();
+    let (score_prefixed, pos_prefixed) = simple_match(&matcher, "zzzzz_ab", "ab", false, true).unwrap();
+    assert_eq!(pos_exact, vec![0, 1]);
+    assert_eq!(pos_prefixed, vec![6, 7]);
+    assert_eq!(score_prefixed, score_exact);
+}
+
+#[test]
 fn test_match_or_not_v2() {
     let matcher = SkimMatcherV2::default().debug(true);
 
