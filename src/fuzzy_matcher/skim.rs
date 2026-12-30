@@ -733,16 +733,17 @@ impl SkimMatcherV2 {
             return Some((ScoreType::from(in_place_bonus), vec![match_idx as IndexType]));
         }
 
-        let mut start_idx = first_match_indices[0];
+        let orig_start_idx = first_match_indices[0];
+        let mut start_idx = orig_start_idx;
         let end_idx = first_match_indices[first_match_indices.len() - 1];
 
         let mut pattern_iter = pattern.iter().rev().peekable();
-        for (idx, &c) in choice[start_idx..=end_idx].iter().enumerate().rev() {
+        for (idx, &c) in choice[orig_start_idx..=end_idx].iter().enumerate().rev() {
             match pattern_iter.peek() {
                 Some(&&p) => {
                     if char_equal(c, p, case_sensitive) {
                         let _ = pattern_iter.next();
-                        start_idx = idx;
+                        start_idx = orig_start_idx + idx;
                     }
                 }
                 None => break,
