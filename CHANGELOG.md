@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [6.0.0] - 2026-12-30
 
+**This is a breaking release for both CLI and library**, see [MIGRATING.md](./MIGRATING.md) for migrating tips
+
+This release brings **huge** performance improvements to matching speed with a lower memory footprint by using a faster path for items that aren't visible on screen. Skim is now faster than fzf while using less memory in almost every benchmark we have, getting skim's **typo-resistant** matching close to, and sometimes faster, than fzf's speed.
+
+v6 also brings improvements across the board with better compatibility with fzf flags, templating and `execute()`. We now export `nix` packages.
+
+The binary size got reduced, at the cost of **disabling `frizbee` and image support by default**. This is a choice, and it might not be the right one. Don't hesitate to open an issue if you want one or both restored, at the cost of a larger binary.
+
 ### 🚀 Features
 
 - Export information as env vars to children commands (preview and interactive) (#1200)
