@@ -1,14 +1,14 @@
 Package: skim
-Version: 5.9.0-1
+Version: 6.0.0-1
 Architecture: amd64
 Maintainer: Loric ANDRE, Zhang Jinzhou <lotabout@gmail.com>
-Installed-Size: 9057
+Installed-Size: 5323
 Depends: libc6 (>= 2.34)
-Filename: ./skim_5.9.0-1_amd64.deb
-Size: 2548852
-MD5sum: c306d60eade39e62d8ccc908e18d7f96
-SHA1: c5288b3bcf30ae603efb789f0dcefefca79084b4
-SHA256: a76de4ab4dcd5fd0f43f4431135a7855048b87db97ad1b94a3308b8db25fa801
+Filename: ./skim_6.0.0-1_amd64.deb
+Size: 1678780
+MD5sum: 1a588429c21f3e5c1dc11ec52971a4dd
+SHA1: 6a4c66feeb4b9fe2cf7e448623c94ede64460709
+SHA256: a0191b87d86675851d0281103db54d48dc246d6363a4df0ce4bbd1a5e7087cd7
 Section: utils
 Priority: optional
 Homepage: https://docs.rs/skim
@@ -17,16 +17,16 @@ Description: Fuzzy Finder in rust!
  line tool and as a library.
 
 Package: skim
-Version: 5.9.0-1
+Version: 6.0.0-1
 Architecture: arm64
 Maintainer: Loric ANDRE, Zhang Jinzhou <lotabout@gmail.com>
-Installed-Size: 6903
+Installed-Size: 4659
 Depends: libc6 (>= 2.34)
-Filename: ./skim_5.9.0-1_arm64.deb
-Size: 1981608
-MD5sum: 5d6d3986e26bcbb403e4d4199169fe5f
-SHA1: e10bca5c30134c55e660f34d3d55e716f6ef1df9
-SHA256: db3972945859d838a2c13e491fb74d4c3414724d318a9f399b8508eb91ecad3f
+Filename: ./skim_6.0.0-1_arm64.deb
+Size: 1457208
+MD5sum: 8175d23c6f369e933f6dba01f95317cb
+SHA1: f7c883406d92bf1eca3b74476cf59b395bd7941a
+SHA256: 10726041cf7d41b01284f1622dadc6912a0c2a74e46a6458b18e809b39cac35e
 Section: utils
 Priority: optional
 Homepage: https://docs.rs/skim
