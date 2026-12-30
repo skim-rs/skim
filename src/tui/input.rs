@@ -181,9 +181,6 @@ impl Input {
         // inserted byte length, not the char count.
         self.move_cursor(s.len().try_into().expect("Failed to fit inserted str len into an i32"));
     }
-    fn nchars(&self) -> usize {
-        self.value.chars().count()
-    }
     pub fn delete(&mut self, offset: i32) -> Option<char> {
         if self.value.is_empty() {
             return None;
@@ -196,7 +193,7 @@ impl Input {
         let ch = self.value.remove(pos);
         // Only move cursor if deleting backwards
         if offset < 0 {
-            self.move_cursor(-1);
+            self.move_cursor_to(u16::try_from(pos).unwrap_or(u16::MAX));
         }
         Some(ch)
     }
@@ -233,160 +230,65 @@ impl Input {
         ch.is_alphanumeric()
     }
 
-    /// Find the position of the end of the next word (alphanumeric boundaries for deletion)
+    /// Find the byte offset of the end of the next word (alphanumeric boundaries for deletion)
     fn find_next_word_end(&self, start_pos: usize) -> usize {
-        let mut pos = start_pos;
-
-        // Skip any non-word characters
-        while pos < self.nchars() {
-            let ch = self.value.chars().nth(pos).unwrap();
-            if Self::is_word_char(ch) {
-                break;
-            }
-            pos += 1;
-        }
-
-        // Skip to the end of the word
-        while pos < self.nchars() {
-            let ch = self.value.chars().nth(pos).unwrap();
-            if !Self::is_word_char(ch) {
-                break;
-            }
-            pos += 1;
-        }
-
-        pos
+        let rest = self.value[start_pos..].trim_start_matches(|c| !Self::is_word_char(c));
+        let after_word = rest.trim_start_matches(Self::is_word_char);
+        self.value.len() - after_word.len()
     }
 
-    /// Find the end of compound word (whitespace boundaries for cursor movement)
+    /// Find the byte offset of the end of compound word (whitespace boundaries for cursor movement)
     fn find_compound_word_end(&self, start_pos: usize) -> usize {
-        let mut pos = start_pos;
-
-        // Skip any whitespace
-        while pos < self.nchars() {
-            let ch = self.value.chars().nth(pos).unwrap();
-            if !ch.is_whitespace() {
-                break;
-            }
-            pos += 1;
-        }
-
-        // Skip to the end of the non-whitespace sequence (includes punctuation)
-        while pos < self.nchars() {
-            let ch = self.value.chars().nth(pos).unwrap();
-            if ch.is_whitespace() {
-                break;
-            }
-            pos += 1;
-        }
-
-        pos
+        let rest = self.value[start_pos..].trim_start_matches(char::is_whitespace);
+        let after_word = rest.trim_start_matches(|c: char| !c.is_whitespace());
+        self.value.len() - after_word.len()
     }
 
-    /// Find the position of the start of the previous word (alphanumeric word boundaries)
+    /// Find the byte offset of the start of the previous word (alphanumeric word boundaries)
     fn find_prev_word_start(&self, start_pos: usize) -> usize {
-        if start_pos == 0 {
-            return 0;
-        }
-
-        let mut pos = start_pos;
-
-        // Move back at least one position
-        pos = pos.saturating_sub(1);
-
-        // Skip any non-word characters
-        while pos > 0 && !Self::is_word_char(self.value.chars().nth(pos).unwrap()) {
-            pos -= 1;
-        }
-
-        // Skip to the beginning of the word
-        while pos > 0 && Self::is_word_char(self.value.chars().nth(pos - 1).unwrap()) {
-            pos -= 1;
-        }
-
-        pos
-    }
-
-    /// Find the position to delete backward to (stops at non-word characters)
-    fn find_delete_backward_pos(&self, start_pos: usize) -> usize {
-        if start_pos == 0 {
-            return 0;
-        }
-
-        let mut pos = start_pos;
-
-        // Skip any non-word characters (whitespace, punctuation, etc.)
-        while pos > 0 {
-            let ch = self.value.chars().nth(pos - 1).unwrap();
-            if Self::is_word_char(ch) {
-                break;
-            }
-            pos -= 1;
-        }
-
-        // Skip back through word characters
-        while pos > 0 {
-            let ch = self.value.chars().nth(pos - 1).unwrap();
-            if !Self::is_word_char(ch) {
-                break;
-            }
-            pos -= 1;
-        }
-
-        pos
+        self.value[..start_pos]
+            .trim_end_matches(|c| !Self::is_word_char(c))
+            .trim_end_matches(Self::is_word_char)
+            .len()
     }
 
     pub fn delete_backward_word(&mut self) -> String {
-        if self.cursor_pos == 0 {
+        let cursor = self.cursor_pos as usize;
+        if cursor == 0 {
             return String::new();
         }
         // Delete back by alphanumeric word boundaries (for Alt+Backspace)
-        let start_pos = self.find_delete_backward_pos(self.cursor_pos as usize);
-        let deleted = self.value[start_pos..self.cursor_pos as usize].to_string();
-        self.value = format!(
-            "{}{}",
-            &self.value[..start_pos],
-            &self.value[self.cursor_pos as usize..]
-        );
-        self.cursor_pos = u16::try_from(start_pos).unwrap_or(u16::MAX);
-        deleted
+        let start = self.find_prev_word_start(cursor);
+        self.cursor_pos = u16::try_from(start).unwrap_or(u16::MAX);
+        self.value.drain(start..cursor).collect()
     }
 
     pub fn delete_backward_to_whitespace(&mut self) -> String {
-        if self.cursor_pos == 0 {
+        let cursor = self.cursor_pos as usize;
+        if cursor == 0 {
             return String::new();
         }
         // Unix word rubout: delete back to whitespace (for Ctrl+W)
-        let mut pos = self.cursor_pos as usize;
-
-        // Skip any trailing whitespace
-        while pos > 0 && self.value.chars().nth(pos - 1).unwrap_or_default().is_whitespace() {
-            pos -= 1;
-        }
-
-        // Delete back to next whitespace or start
-        while pos > 0 && !self.value.chars().nth(pos - 1).unwrap_or_default().is_whitespace() {
-            pos -= 1;
-        }
-
-        let deleted = self.value[pos..self.cursor_pos as usize].to_string();
-        self.value = format!("{}{}", &self.value[..pos], &self.value[self.cursor_pos as usize..]);
-        self.cursor_pos = u16::try_from(pos).unwrap_or(u16::MAX);
-        deleted
+        let start = self.value[..cursor]
+            .trim_end_matches(char::is_whitespace)
+            .trim_end_matches(|c: char| !c.is_whitespace())
+            .len();
+        self.cursor_pos = u16::try_from(start).unwrap_or(u16::MAX);
+        self.value.drain(start..cursor).collect()
     }
 
     pub fn delete_forward_word(&mut self) -> String {
-        if self.cursor_pos as usize >= self.value.len() {
+        let cursor = self.cursor_pos as usize;
+        if cursor >= self.value.len() {
             return String::new();
         }
-        let end_pos = self.find_next_word_end(self.cursor_pos as usize);
-        let deleted = self.value[self.cursor_pos as usize..end_pos].to_string();
-        self.value = format!("{}{}", &self.value[..self.cursor_pos as usize], &self.value[end_pos..]);
-        deleted
+        let end = self.find_next_word_end(cursor);
+        self.value.drain(cursor..end).collect()
     }
     pub fn move_cursor_forward_word(&mut self) {
         let new_pos = self.find_compound_word_end(self.cursor_pos as usize);
-        self.cursor_pos = u16::try_from(new_pos).unwrap_or(u16::MAX);
+        let clamped = self.value.floor_char_boundary(new_pos.min(usize::from(u16::MAX)));
+        self.cursor_pos = u16::try_from(clamped).unwrap_or(u16::MAX);
     }
 
     pub fn move_cursor_backward_word(&mut self) {
@@ -394,10 +296,9 @@ impl Input {
         self.cursor_pos = u16::try_from(new_pos).unwrap_or(u16::MAX);
     }
     pub fn delete_to_beginning(&mut self) -> String {
-        let deleted = self.value[..self.cursor_pos as usize].to_string();
-        self.value = self.value[self.cursor_pos as usize..].to_string();
+        let cursor = self.cursor_pos as usize;
         self.cursor_pos = 0;
-        deleted
+        self.value.drain(..cursor).collect()
     }
     pub fn cursor_pos(&self) -> u16 {
         (display_width(&self.value[..(self.cursor_pos as usize)]) + display_width(&strip_ansi_text(&self.prompt)))
