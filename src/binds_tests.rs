@@ -99,6 +99,9 @@ fn action_chain_parses_commands_like_sh() {
         (r"execute:printf '\'", Some("up")),
         (r"execute:printf \(", Some("up")),
         (r"execute:printf \)", Some("up")),
+        // A backslash escapes the separator itself, as in sh
+        (r"execute:printf \+", Some("up")),
+        (r"execute:grep \+ file", Some("up")),
         (r"execute(printf \(\) a+b)", Some("up")),
         // Quotes and escapes in a group are not parsed: they can be nested or in a comment
         (r"execute(echo '\(' ')' a+b)", Some("up")),
