@@ -179,7 +179,7 @@ complete -c sk -l no-strip-ansi -d 'Print the ANSI codes, making the output exac
 complete -c sk -s 1 -l select-1 -d 'Do not enter the TUI if the query passed in -q matches only one item and return it'
 complete -c sk -s 0 -l exit-0 -d 'Do not enter the TUI if the query passed in -q does not match any item'
 complete -c sk -l sync -d 'Synchronous search for multi-staged filtering'
-complete -c sk -l shell-bindings -d 'Generate shell key bindings - only for bash, zsh and fish'
+complete -c sk -l shell-bindings -d 'Generate shell key bindings - only for bash, zsh, fish and nushell'
 complete -c sk -l man -d 'Generate man page and output it to stdout'
 complete -c sk -s x -l extended
 complete -c sk -l filepath-word
