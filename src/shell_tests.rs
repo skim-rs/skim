@@ -99,8 +99,21 @@ fn key_bindings_fish() {
 }
 
 #[test]
+fn key_bindings_nushell() {
+    let out = key_bindings_for(&Shell::Nushell);
+    for func in [
+        "def --wrapped __skimcmd",
+        "def skim-file-widget",
+        "def skim-history-widget",
+        "def --env skim-cd-widget",
+    ] {
+        assert!(out.contains(func), "missing nushell command '{func}'");
+    }
+}
+
+#[test]
 fn key_bindings_unsupported_shells_are_empty() {
-    for sh in [Shell::Elvish, Shell::Nushell, Shell::PowerShell] {
+    for sh in [Shell::Elvish, Shell::PowerShell] {
         assert!(
             key_bindings_for(&sh).is_empty(),
             "{sh:?} should produce no key-bindings output"

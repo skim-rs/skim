@@ -24,7 +24,7 @@ fn find_shell(executable: &str) -> Option<PathBuf> {
     }
 }
 
-fn check_shell(executable: &str, shell: &str, extension: &str, args: &[&str], bindings: bool) {
+fn check_shell(executable: &str, shell: &str, extension: &str, args: &[&str]) {
     let Some(executable_path) = find_shell(executable) else {
         return;
     };
@@ -45,14 +45,10 @@ fn check_shell(executable: &str, shell: &str, extension: &str, args: &[&str], bi
             .current_dir(cwd);
         cmd
     };
-    for name in if bindings {
-        &["generated", "bindings"][..]
-    } else {
-        &["generated"]
-    } {
+    for name in ["generated", "bindings"] {
         let mut sk = command(Path::new(env!("CARGO_BIN_EXE_sk")));
         sk.args(["--shell", shell]);
-        if *name == "bindings" {
+        if name == "bindings" {
             sk.arg("--shell-bindings");
         }
         let output = sk.output().unwrap();
@@ -91,31 +87,49 @@ fn check_shell(executable: &str, shell: &str, extension: &str, args: &[&str], bi
 
 #[test]
 fn bash_scripts() {
-    check_shell("bash", "bash", "bash", &["--noprofile", "--norc", "-i"], true);
+    check_shell("bash", "bash", "bash", &["--noprofile", "--norc", "-i"]);
 }
 
 #[test]
 fn zsh_scripts() {
-    check_shell("zsh", "zsh", "zsh", &["-f", "-i"], true);
+    check_shell("zsh", "zsh", "zsh", &["-f", "-i"]);
 }
 
 #[test]
 fn fish_scripts() {
-    check_shell("fish", "fish", "fish", &["--no-config"], true);
+    check_shell("fish", "fish", "fish", &["--no-config"]);
 }
 
 #[test]
 fn nushell_scripts() {
-    check_shell("nu", "nushell", "nu", &["--no-config-file"], false);
+    check_shell("nu", "nushell", "nu", &["--no-config-file"]);
+}
+
+fn generate_bindings(shell: &str) -> Vec<u8> {
+    let output = Command::new(common::SK)
+        .args(["--shell", shell, "--shell-bindings"])
+        .env_remove("SKIM_DEFAULT_OPTIONS")
+        .env_remove("SKIM_OPTIONS_FILE")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
 }
 
 fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
-    let Some(executable) = find_shell(shell) else { return };
+    // Nushell has its own redirection syntax and a builtin `pwd`.
+    let (executable, redirect, pwd) = match shell {
+        "nushell" => ("nu", "out>", "^pwd -P"),
+        _ => (shell, ">", "pwd -P"),
+    };
+    let Some(executable) = find_shell(executable) else {
+        return;
+    };
     let pane = ZellijController::new().unwrap();
     let dir = pane.tempdir.path();
     let quote = |path: &Path| shlex::try_quote(path.to_str().unwrap()).unwrap().into_owned();
     let home = quote(dir);
-    let result_file = |name| quote(&dir.join(name));
+    let save_to = |name| format!(" {redirect} {}", quote(&dir.join(name)));
     let assert_result = |name, expected: &str| {
         pane.until(|_| fs::read_to_string(dir.join(name)).is_ok_and(|text| text.trim_end() == expected))
             .unwrap_or_else(|err| panic!("{shell}: expected {expected:?} in {name}: {err}"));
@@ -131,14 +145,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
         })
         .unwrap_or_else(|err| panic!("{shell}: expected {parts:?} without {absent:?}: {err}"));
     };
-    let output = Command::new(common::SK)
-        .args(["--shell", shell, "--shell-bindings"])
-        .env_remove("SKIM_DEFAULT_OPTIONS")
-        .env_remove("SKIM_OPTIONS_FILE")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    fs::write(dir.join("bindings"), output.stdout).unwrap();
+    fs::write(dir.join("bindings"), generate_bindings(shell)).unwrap();
     fs::write(dir.join(rc_name), rc).unwrap();
     fs::create_dir(dir.join("bin")).unwrap();
     std::os::unix::fs::symlink(common::SK, dir.join("bin/sk")).unwrap();
@@ -155,7 +162,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
     pane.send_keys(&[Str(&launch), Enter]).unwrap();
     wait_screen(&["widget-shell>"], "exec env");
 
-    if shell != "fish" {
+    if matches!(shell, "bash" | "zsh") {
         pane.send_keys(&[Str("cat completion**")]).unwrap();
         wait_screen(&["widget-shell> cat completion**"], "picker>");
         pane.send_keys(&[Tab]).unwrap();
@@ -170,8 +177,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
         );
         pane.send_keys(&[Enter]).unwrap();
         wait_screen(&["widget-shell>", "completion", "target"], "picker>");
-        pane.send_keys(&[Str(&format!(" > {}", result_file("completion-result"))), Enter])
-            .unwrap();
+        pane.send_keys(&[Str(&save_to("completion-result")), Enter]).unwrap();
         assert_result("completion-result", "completed path");
         wait_prompt();
     }
@@ -182,13 +188,12 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
     wait_screen(&["picker> selected", "selected file", "1/2"], "decoy file");
     pane.send_keys(&[Enter]).unwrap();
     wait_screen(&["widget-shell>", "selected"], "picker>");
-    pane.send_keys(&[Str(&format!(" > {}", result_file("file-result"))), Enter])
-        .unwrap();
+    pane.send_keys(&[Str(&save_to("file-result")), Enter]).unwrap();
     assert_result("file-result", "selected file");
     wait_prompt();
 
-    pane.send_keys(&[Str("printf '%s\\n' history_target > history-result"), Enter])
-        .unwrap();
+    let history_command = format!("printf '%s\\n' history_target{}", save_to("history-result"));
+    pane.send_keys(&[Str(&history_command), Enter]).unwrap();
     assert_result("history-result", "history_target");
     fs::remove_file(dir.join("history-result")).unwrap();
     pane.send_keys(&[Str("clear"), Enter]).unwrap();
@@ -209,8 +214,7 @@ fn exercise_widgets(shell: &str, rc_name: &str, rc: &str, args: &str) {
     wait_screen(&["picker> selected", "selected dir", "1/2"], "decoy dir");
     pane.send_keys(&[Enter]).unwrap();
     wait_prompt();
-    pane.send_keys(&[Str(&format!("pwd -P > {}", result_file("cwd-result"))), Enter])
-        .unwrap();
+    pane.send_keys(&[Str(pwd), Str(&save_to("cwd-result")), Enter]).unwrap();
     let expected = dir.join("selected dir").canonicalize().unwrap();
     assert_result("cwd-result", expected.to_str().unwrap());
 }
@@ -256,5 +260,19 @@ fn fish_widgets() {
          source ./bindings; skim_key_bindings; clear"
         ),
         "--no-config -i -C 'source ./fishrc'",
+    );
+}
+
+#[test]
+fn nushell_widgets() {
+    exercise_widgets(
+        "nushell",
+        "config.nu",
+        &format!(
+            "$env.config.show_banner = false; $env.PROMPT_COMMAND = 'widget-shell> '; $env.PROMPT_COMMAND_RIGHT = ''; $env.PROMPT_INDICATOR = ''; \
+         $env.SKIM_CTRL_T_COMMAND = \"{FILE_COMMAND}\"; $env.SKIM_ALT_C_COMMAND = \"{DIR_COMMAND}\"; $env.SKIM_DEFAULT_OPTIONS = \"{OPTIONS}\"; \
+         source ./bindings; clear"
+        ),
+        "--config ./config.nu",
     );
 }

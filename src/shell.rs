@@ -47,11 +47,12 @@ pub fn generate_completions(sh: &Shell, output: &mut impl Write) {
 /// # Errors
 /// This errors if it fails to write the bytes to the output
 pub fn generate_key_bindings(sh: &Shell, output: &mut impl Write) -> std::io::Result<()> {
-    use Shell::{Bash, Fish, Zsh};
+    use Shell::{Bash, Fish, Nushell, Zsh};
     let binds_script = match sh {
         Bash => include_str!("../shell/key-bindings.bash"),
         Zsh => include_str!("../shell/key-bindings.zsh"),
         Fish => include_str!("../shell/key-bindings.fish"),
+        Nushell => include_str!("../shell/key-bindings.nu"),
         _ => "",
     };
     if !binds_script.is_empty() {

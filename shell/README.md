@@ -17,6 +17,6 @@ picker arguments, and command-line edits. Add cases to `tests/shell/check.*`
 when you change a shell integration.
 
 The `*_widgets` tests use a Zellij pane with a clean interactive shell and the
-real `sk` binary. They send Ctrl-T, Ctrl-R, and Alt-C in Bash, Zsh, and Fish,
-then check the picker results and the effect of accepting a selection. They
+real `sk` binary. They send Ctrl-T, Ctrl-R, and Alt-C in Bash, Zsh, Fish,
+and Nushell, then check the picker results and the effect of accepting a selection. They
 also test Tab path completion in Bash and Zsh.
