@@ -477,8 +477,15 @@ pub(crate) fn split_top_level(value: &str, separator: char) -> Vec<&str> {
                 match ch {
                     '#' => in_comment = posix && previous.is_some_and(char::is_whitespace),
                     '\\' => {
-                        if posix && value[index + 1..].starts_with(['\'', '"', '\\', '(', ')']) {
-                            skip_to = index + 2;
+                        // Like in a shell, a backslash escapes the next character,
+                        // including the separator itself (`printf \+`). A `\{` is
+                        // left to the placeholder handling above, which keeps the
+                        // escaped placeholder verbatim.
+                        if posix
+                            && let Some(next) = value[index + 1..].chars().next()
+                            && next != '{'
+                        {
+                            skip_to = index + 1 + next.len_utf8();
                         }
                     }
                     // The apostrophe of `it's`, or not a quote in CMD
