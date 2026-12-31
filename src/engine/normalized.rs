@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Error, Formatter};
 
-use crate::engine::util::{normalize, normalize_with_char_mapping};
+use crate::engine::util::{normalize, normalize_with_char_mapping, normalized_len};
 use crate::{CaseMatching, MatchEngine, MatchEngineFactory, MatchResult, Rank, SkimItem};
 
 /// Engine that normalizes text before matching
@@ -24,7 +24,9 @@ impl NormalizedEngine {
 
 impl MatchEngine for NormalizedEngine {
     fn match_rank(&self, item: &dyn SkimItem) -> Option<Rank> {
-        self.inner.match_rank(&NormalizedItem(normalize(&item.text())))
+        let item_text = item.text();
+        self.inner
+            .match_rank(&NormalizedItem::new(item, &item_text, normalize(&item_text)))
     }
 
     fn match_item(&self, item: &dyn SkimItem) -> Option<MatchResult> {
@@ -34,7 +36,7 @@ impl MatchEngine for NormalizedEngine {
         let (normalized_text, char_mapping) = normalize_with_char_mapping(&item_text);
 
         // Create a wrapper item with normalized text
-        let normalized_item: &dyn SkimItem = &NormalizedItem(normalized_text);
+        let normalized_item: &dyn SkimItem = &NormalizedItem::new(item, &item_text, normalized_text);
 
         // Match using the inner engine
         let mut result = self.inner.match_item(normalized_item)?;
@@ -52,12 +54,34 @@ impl Display for NormalizedEngine {
     }
 }
 
-/// Simple string wrapper implementing `SkimItem` for normalized matching
-struct NormalizedItem(String);
+/// An item as the inner engine sees it: the normalized text and the matching ranges (`--nth`) in it
+struct NormalizedItem {
+    text: String,
+    matching_ranges: Option<Vec<(usize, usize)>>,
+}
+
+impl NormalizedItem {
+    /// `original` is the text of `item`, `text` the same text normalized.
+    fn new(item: &dyn SkimItem, original: &str, text: String) -> Self {
+        // Normalizing can change the length of the text before a range, and of the range itself.
+        let normalized_idx = |idx: usize| normalized_len(&original[..idx.min(original.len())]);
+        let matching_ranges = item.get_matching_ranges().map(|ranges| {
+            ranges
+                .iter()
+                .map(|&(start, end)| (normalized_idx(start), normalized_idx(end)))
+                .collect()
+        });
+        Self { text, matching_ranges }
+    }
+}
 
 impl SkimItem for NormalizedItem {
     fn text(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.0)
+        Cow::Borrowed(&self.text)
+    }
+
+    fn get_matching_ranges(&self) -> Option<&[(usize, usize)]> {
+        self.matching_ranges.as_deref()
     }
 }
 
@@ -92,6 +116,19 @@ mod tests {
     use crate::MatchRange;
     use crate::engine::exact::{ExactEngine, ExactMatchingParam};
     use crate::prelude::ExactOrFuzzyEngineFactory;
+
+    /// A test item with explicit matching ranges, like the ones `--nth` gives.
+    struct RangedItem(&'static str, Vec<(usize, usize)>);
+
+    impl SkimItem for RangedItem {
+        fn text(&self) -> Cow<'_, str> {
+            Cow::Borrowed(self.0)
+        }
+
+        fn get_matching_ranges(&self) -> Option<&[(usize, usize)]> {
+            Some(&self.1)
+        }
+    }
 
     #[test]
     fn matches_through_diacritics() {
@@ -185,5 +222,42 @@ mod tests {
         let engine = NormalizedEngine::new(Box::new(CharsStub(vec![0, 2])));
         let result = engine.match_item(&"café".to_string()).unwrap();
         assert_eq!(result.matched_range, MatchRange::from_char_indices([0, 2]));
+    }
+
+    #[test]
+    fn matches_only_inside_the_matching_ranges() {
+        let factory = NormalizedEngineFactory::new(ExactOrFuzzyEngineFactory::builder().build());
+        // The second field of "naïve café": its bytes move from 7..12 to 6..10 once normalized.
+        let item = RangedItem("naïve café", vec![(7, 12)]);
+        for (query, expected) in [
+            ("cafe", Some(6..10)),
+            ("'cafe", Some(6..10)),
+            ("^cafe$", Some(6..10)),
+            ("!naive", Some(0..0)),
+            ("naive", None),
+            ("'e", Some(9..10)),
+            ("!cafe", None),
+        ] {
+            let engine = factory.create_engine_with_case(query, CaseMatching::Smart);
+            let result = engine.match_item(&item);
+            assert_eq!(engine.match_rank(&item), result.as_ref().map(|r| r.rank), "{query:?}");
+            assert_eq!(
+                result.map(|r| r.matched_range),
+                expected.map(MatchRange::from_char_range),
+                "{query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn matching_ranges_out_of_bounds_or_missing() {
+        let factory = NormalizedEngineFactory::new(ExactOrFuzzyEngineFactory::builder().build());
+        for query in ["cafe", "'cafe"] {
+            let engine = factory.create_engine_with_case(query, CaseMatching::Smart);
+            // A range past the end of the text is cut, no range at all matches nothing.
+            assert!(engine.match_item(&RangedItem("café", vec![(0, 99)])).is_some());
+            assert!(engine.match_item(&RangedItem("café", vec![(99, 100)])).is_none());
+            assert!(engine.match_item(&RangedItem("café", vec![])).is_none());
+        }
     }
 }
