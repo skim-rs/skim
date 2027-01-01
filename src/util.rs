@@ -11,6 +11,9 @@ use std::sync::LazyLock;
 #[cfg(feature = "cli")]
 /// Unescape a delimiter string to handle escape sequences like \x00, \t, \n, etc.
 ///
+/// The result is a regex pattern: escapes that denote a literal regex
+/// metacharacter (`\\`, `\x2e`, ...) stay escaped so they match literally.
+///
 /// Supported escape sequences:
 /// - `\x00` - `\xff`: hexadecimal byte values
 /// - `\t`: tab
@@ -26,7 +29,7 @@ use std::sync::LazyLock;
 /// assert_eq!(unescape_delimiter(r"\x00"), "\0");
 /// assert_eq!(unescape_delimiter(r"\t"), "\t");
 /// assert_eq!(unescape_delimiter(r"\n"), "\n");
-/// assert_eq!(unescape_delimiter(r"\\"), "\\");
+/// assert_eq!(unescape_delimiter(r"\\"), r"\\");
 /// ```
 pub fn unescape_delimiter(s: &str) -> String {
     let mut result = String::new();
@@ -40,8 +43,14 @@ pub fn unescape_delimiter(s: &str) -> String {
                     let hex: String = chars.by_ref().take(2).collect();
                     if hex.len() == 2 {
                         if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                            // For null byte and other non-UTF8 safe bytes, we need to handle carefully
-                            // Regex works with strings, so we push the byte as a char
+                            // The result is a regex pattern, so a byte that is
+                            // a regex metacharacter (e.g. \x2e for a literal
+                            // dot) must stay escaped to match literally.
+                            // Other bytes are pushed as chars; regex works
+                            // with strings, so this also covers \x00.
+                            if b"\\.+*?()|[]{}^$#&-~".contains(&byte) {
+                                result.push('\\');
+                            }
                             result.push(byte as char);
                         } else {
                             // Invalid hex, keep as literal
@@ -59,7 +68,11 @@ pub fn unescape_delimiter(s: &str) -> String {
                 Some('t') => result.push('\t'),
                 Some('n') => result.push('\n'),
                 Some('r') => result.push('\r'),
-                Some('\\') | None => result.push('\\'),
+                // Keep the regex escape: the pattern for a literal
+                // backslash delimiter is `\\`, and a single trailing
+                // backslash would not compile as a regex at all.
+                Some('\\') => result.push_str(r"\\"),
+                None => result.push('\\'),
                 Some(other) => {
                     // Unknown escape, keep both backslash and character
                     result.push('\\');

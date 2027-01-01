@@ -118,7 +118,11 @@ fn test_unescape_delimiter() {
     assert_eq!(unescape_delimiter(r"\t"), "\t");
     assert_eq!(unescape_delimiter(r"\n"), "\n");
     assert_eq!(unescape_delimiter(r"\r"), "\r");
-    assert_eq!(unescape_delimiter(r"\\"), "\\");
+    assert_eq!(unescape_delimiter(r"\\"), r"\\");
+    // Hex escapes for regex metacharacters stay literal in the pattern
+    assert_eq!(unescape_delimiter(r"\x2e"), r"\.");
+    assert_eq!(unescape_delimiter(r"\x5c"), r"\\");
+    assert_eq!(unescape_delimiter(r"\x7c"), r"\|");
     assert_eq!(unescape_delimiter(r"\x09"), "\t");
     assert_eq!(unescape_delimiter(r"\x0a"), "\n");
     assert_eq!(unescape_delimiter(r"foo\x00bar"), "foo\0bar");
@@ -143,6 +147,21 @@ fn test_regex_null_byte_matching() {
     assert_eq!(matches[0].end(), 2);
     assert_eq!(matches[1].start(), 3);
     assert_eq!(matches[1].end(), 4);
+}
+
+#[test]
+fn test_regex_escaped_delimiter_matching() {
+    use regex::Regex;
+
+    // A backslash delimiter (e.g. for Windows paths) must compile and
+    // match a literal backslash.
+    let re = Regex::new(&unescape_delimiter(r"\\")).unwrap();
+    assert_eq!(re.find_iter(r"a\b\c").count(), 2);
+
+    // \x2e is a literal dot, not the any-character metacharacter.
+    let re = Regex::new(&unescape_delimiter(r"\x2e")).unwrap();
+    assert!(re.is_match("a.b"));
+    assert!(!re.is_match("axb"));
 }
 
 #[test]
