@@ -65,7 +65,7 @@ jobs:
         # installs via winget below.
         name: Install zellij (Linux/macOS)
         if: runner.os != 'Windows'
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: zellij@0.44.3
       - name: Install zellij (Windows)
@@ -94,7 +94,7 @@ jobs:
         run: rustup toolchain install
       - &nextest-install
         name: Install nextest
-        uses: taiki-e/install-action@v2.91.1
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: nextest@0.9
       - &cache
@@ -120,7 +120,7 @@ jobs:
           cargo nextest run --cargo-profile ci --locked --profile ci --bins --lib --tests -E 'not binary(shell)'
       - name: Install Nix for shell tests
         if: matrix.build == 'linux'
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run all shipped shell integrations
         if: matrix.build == 'linux'
         env:
@@ -204,7 +204,7 @@ jobs:
       - *checkout
       - *toolchain
       - *nextest-install
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-llvm-cov@0.8
       - *cache
@@ -326,7 +326,7 @@ jobs:
       - *checkout
       - *toolchain
       - *cache
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-public-api@0.52
       - run: rustup toolchain install nightly-x86_64-unknown-linux-gnu
