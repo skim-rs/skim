@@ -173,6 +173,20 @@ pub fn parse_matching_fields(delimiter: &Regex, text: &str, fields: &[FieldRange
     ret
 }
 
+/// Like [`parse_matching_fields`], but a range ends where its last field ends, without the
+/// delimiter that follows it (the same text as [`get_string_by_field`]).
+///
+/// Given delimiter `,`, text: "a,b,c", and fields &[Single(2), LeftInf(2)],
+/// this returns [(2, 3), (0, 3)], so a query anchored with `$` sees the end of the field.
+pub(crate) fn get_field_ranges(delimiter: &Regex, text: &str, fields: &[FieldRange]) -> Vec<(usize, usize)> {
+    let ranges = get_ranges_by_delimiter(delimiter, text);
+    fields
+        .iter()
+        .filter_map(|field| field.to_index_pair(ranges.len()))
+        .map(|(start, stop)| (ranges[start].0, ranges[stop - 1].1))
+        .collect()
+}
+
 /// Extracts the specified fields from text using the delimiter
 #[must_use]
 pub fn parse_transform_fields(delimiter: &Regex, text: &str, fields: &[FieldRange]) -> String {
