@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.1.1] - 2027-01-01
+
+### 🐛 Bug Fixes
+
+- *(matcher)* Match `$` at the end of an --nth field (#1274)
+- *(matcher)* Use char indices for rank offsets in exact and regex engines (#1273)
+
+### New Contributors
+* @harmless-bot made their first contribution in [#1273](https://github.com/skim-rs/skim/pull/1273)
+
 ## [6.1.0] - 2027-01-01
 
 ### 🚀 Features
