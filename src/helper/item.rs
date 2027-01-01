@@ -233,7 +233,7 @@ impl DefaultSkimItem {
                 }
                 Some(adjusted_ranges)
             } else {
-                Some(get_field_ranges(delimiter, text_for_matching, matching_fields))
+                Some(get_field_ranges(delimiter, text_for_matching, matching_fields, false))
             }
         };
 

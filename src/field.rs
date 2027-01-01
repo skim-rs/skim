@@ -131,21 +131,41 @@ fn get_ranges_by_delimiter(delimiter: &Regex, text: &str) -> Vec<(usize, usize)>
     ranges
 }
 
+/// Resolves fields to byte ranges, skipping the fields that `text` does not have.
+///
+/// A range ends where its last field ends, or after the delimiter that follows it if
+/// `trailing_delimiter` is set. Given delimiter `,`, text: "a,b,c", and fields
+/// &[Single(2), LeftInf(2)], this returns [(2, 3), (0, 3)], or [(2, 4), (0, 4)] with it.
+pub(crate) fn get_field_ranges(
+    delimiter: &Regex,
+    text: &str,
+    fields: &[FieldRange],
+    trailing_delimiter: bool,
+) -> Vec<(usize, usize)> {
+    let ranges = get_ranges_by_delimiter(delimiter, text);
+    fields
+        .iter()
+        .filter_map(|field| field.to_index_pair(ranges.len()))
+        .map(|(start, stop)| {
+            let end = if trailing_delimiter {
+                ranges.get(stop).map_or(text.len(), |next| next.0)
+            } else {
+                ranges[stop - 1].1
+            };
+            (ranges[start].0, end)
+        })
+        .collect()
+}
+
 /// Extracts a substring from text based on a field range and delimiter.
 ///
 /// For example, with delimiter = `Regex::new(",").unwrap()`, text "a,b,c", and field Single(2),
 /// this returns "b". Note that this is different from `to_index_pair`, it uses delimiters.
 #[must_use]
 pub fn get_string_by_field<'a>(delimiter: &Regex, text: &'a str, field: &FieldRange) -> Option<&'a str> {
-    let ranges = get_ranges_by_delimiter(delimiter, text);
-
-    if let Some((start, stop)) = field.to_index_pair(ranges.len()) {
-        let &(begin, _) = &ranges[start];
-        let &(_, end) = ranges.get(stop - 1).unwrap_or(&(text.len(), 0));
-        Some(&text[begin..end])
-    } else {
-        None
-    }
+    get_field_ranges(delimiter, text, std::slice::from_ref(field), false)
+        .first()
+        .map(|&(begin, end)| &text[begin..end])
 }
 
 /// Extracts a substring from text by parsing a range string and using a delimiter
@@ -160,47 +180,16 @@ pub fn get_string_by_range<'a>(delimiter: &Regex, text: &'a str, range: &str) ->
 /// this returns [(2, 4), (0, 4)].
 #[must_use]
 pub fn parse_matching_fields(delimiter: &Regex, text: &str, fields: &[FieldRange]) -> Vec<(usize, usize)> {
-    let ranges = get_ranges_by_delimiter(delimiter, text);
-
-    let mut ret = Vec::new();
-    for field in fields {
-        if let Some((start, stop)) = field.to_index_pair(ranges.len()) {
-            let &(begin, _) = &ranges[start];
-            let &(end, _) = ranges.get(stop).unwrap_or(&(text.len(), 0));
-            ret.push((begin, end));
-        }
-    }
-    ret
-}
-
-/// Like [`parse_matching_fields`], but a range ends where its last field ends, without the
-/// delimiter that follows it (the same text as [`get_string_by_field`]).
-///
-/// Given delimiter `,`, text: "a,b,c", and fields &[Single(2), LeftInf(2)],
-/// this returns [(2, 3), (0, 3)], so a query anchored with `$` sees the end of the field.
-pub(crate) fn get_field_ranges(delimiter: &Regex, text: &str, fields: &[FieldRange]) -> Vec<(usize, usize)> {
-    let ranges = get_ranges_by_delimiter(delimiter, text);
-    fields
-        .iter()
-        .filter_map(|field| field.to_index_pair(ranges.len()))
-        .map(|(start, stop)| (ranges[start].0, ranges[stop - 1].1))
-        .collect()
+    get_field_ranges(delimiter, text, fields, true)
 }
 
 /// Extracts the specified fields from text using the delimiter
 #[must_use]
 pub fn parse_transform_fields(delimiter: &Regex, text: &str, fields: &[FieldRange]) -> String {
-    let ranges = get_ranges_by_delimiter(delimiter, text);
-
-    let mut ret = String::new();
-    for field in fields {
-        if let Some((start, stop)) = field.to_index_pair(ranges.len()) {
-            let &(begin, _) = &ranges[start];
-            let &(end, _) = ranges.get(stop).unwrap_or(&(text.len(), 0));
-            ret.push_str(&text[begin..end]);
-        }
-    }
-    ret
+    get_field_ranges(delimiter, text, fields, true)
+        .into_iter()
+        .map(|(begin, end)| &text[begin..end])
+        .collect()
 }
 
 #[cfg(test)]
