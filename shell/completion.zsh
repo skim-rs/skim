@@ -198,7 +198,7 @@ single-matcher\:"Limit the matcher thread pool to a single thread"))' \
 '-0[Do not enter the TUI if the query passed in -q does not match any item]' \
 '--exit-0[Do not enter the TUI if the query passed in -q does not match any item]' \
 '--sync[Synchronous search for multi-staged filtering]' \
-'--shell-bindings[Generate shell key bindings - only for bash, zsh and fish]' \
+'--shell-bindings[Generate shell key bindings - only for bash, zsh, fish and nushell]' \
 '--man[Generate man page and output it to stdout]' \
 '-x[]' \
 '--extended[]' \

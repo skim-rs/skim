@@ -318,6 +318,15 @@ fn filter_mode_no_sort_preserves_input_order() {
 }
 
 #[test]
+fn filter_mode_normalize_respects_nth() {
+    let input = "café bar\nbar café\n";
+    for (query, expected) in [("cafe", "bar café\n"), ("bar", "café bar\n"), ("!cafe", "café bar\n")] {
+        let (code, stdout, _) = run_sk_argv(input, &["-f", query, "--nth", "2", "--normalize"], &[]);
+        assert_eq!((code, stdout.as_str()), (Some(0), expected), "{query:?}");
+    }
+}
+
+#[test]
 fn with_nth_accepts_space_separated_negative_index() {
     // `--with-nth -1` (space form) used to be parsed as a missing value, while
     // `--nth -1` and `--with-nth=-1` both worked.

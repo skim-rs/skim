@@ -306,13 +306,13 @@ sk --ansi -i -c 'rg --color=always --line-number {q}'
 
 ## Shell Bindings
 
-Bindings for Fish, Bash and Zsh are available in the `shell` directory:
+Bindings for Fish, Bash, Zsh and Nushell are available in the `shell` directory:
 - `completion.{shell}` contains the completion scripts for `sk` cli usage
 - `key-bindings.{shell}` contains key-binds and shell integrations:
     - `ctrl-t` to select a file through `sk`
     - `ctrl-r` to select an history entry through `sk`
     - `alt-c`  to `cd` into a directory selected through `sk`
-    - (not available in `fish`) `**` to complete file paths, for example `ls **<tab>` will show a `sk` widget to select a folder
+    - (not available in `fish` and `nushell`) `**` to complete file paths, for example `ls **<tab>` will show a `sk` widget to select a folder
 
 When these widgets open in a tmux or Zellij popup (`--popup`), the popup is named after what it is for — `skim: files`, `skim: command history` or `skim: directories` — so it is easy to tell apart from other popups. Use `--popup-name` to name your own.
 
@@ -320,7 +320,7 @@ To enable these features, source the `key-bindings.{shell}` file and set up comp
 
 ### Shell Completions
 
-You can generate shell completions for your preferred shell using the `--shell` flag with one of the supported shells: `bash`, `zsh`, `fish`, `powershell`, or `elvish`:
+You can generate shell completions for your preferred shell using the `--shell` flag with one of the supported shells: `bash`, `zsh`, `fish`, `powershell`, `elvish`, or `nushell`:
 
 #### Option 1: Source directly in your current shell session
 
@@ -346,6 +346,10 @@ sk --shell zsh > ~/.zfunc/_sk  # Create ~/.zfunc directory and add to fpath in ~
 
 # For fish, add to ~/.config/fish/completions/
 sk --shell fish > ~/.config/fish/completions/sk.fish
+
+# For nushell, save to an autoload directory (add --shell-bindings for the key bindings)
+mkdir ($nu.data-dir | path join vendor autoload)
+sk --shell nushell --shell-bindings | save -f ($nu.data-dir | path join vendor autoload sk.nu)
 ```
 
 ## Key Bindings

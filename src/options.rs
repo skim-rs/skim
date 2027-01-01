@@ -1034,7 +1034,7 @@ pub struct SkimOptions {
     )]
     pub shell: Option<crate::shell::Shell>,
 
-    /// Generate shell key bindings - only for bash, zsh and fish
+    /// Generate shell key bindings - only for bash, zsh, fish and nushell
     ///
     /// Generate key bindings script after the shell completions
     /// See the `shell` option for more details
