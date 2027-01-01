@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.1.0] - 2027-01-01
+
+### 🚀 Features
+
+- *(shell)* Add key bindings for nushell (#1267)
+
+### 🐛 Bug Fixes
+
+- *(binds)* Treat \+ in execute commands as escaped, like sh (#1268)
+- *(matcher)* Respect --nth with --normalize (#1270)
+- *(options)* Decode --delimiter escapes only once (#1272)
+
+### New Contributors
+* @buihdk made their first contribution in [#1270](https://github.com/skim-rs/skim/pull/1270)
+* @mansur-akhmadi made their first contribution in [#1267](https://github.com/skim-rs/skim/pull/1267)
+* @baimocn made their first contribution in [#1268](https://github.com/skim-rs/skim/pull/1268)
+
 ## [6.0.1] - 2026-12-30
 
 ### 🐛 Bug Fixes
