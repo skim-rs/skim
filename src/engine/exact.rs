@@ -106,8 +106,14 @@ impl ExactEngine {
         }
 
         let (begin, end) = matched_result?;
-        let score = i32::try_from(end - begin).unwrap_or(i32::MAX);
-        Some((self.rank_builder.build_rank(score, begin, end, item_text), begin..end))
+        let char_begin = item_text[..begin].chars().count();
+        let char_len = item_text[begin..end].chars().count();
+        let char_end = char_begin + char_len;
+        let score = i32::try_from(char_len).unwrap_or(i32::MAX);
+        Some((
+            self.rank_builder.build_rank(score, char_begin, char_end, item_text),
+            char_begin..char_end,
+        ))
     }
 }
 
@@ -117,7 +123,7 @@ impl MatchEngine for ExactEngine {
         let (rank, range) = self.rank_and_range(item, &text)?;
         Some(MatchResult {
             rank,
-            matched_range: MatchRange::from_byte_range(&text, range),
+            matched_range: MatchRange::from_char_range(range),
         })
     }
 

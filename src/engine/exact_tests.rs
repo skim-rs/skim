@@ -188,3 +188,43 @@ fn display_shows_query_and_inverse_marker() {
     );
     assert!(format!("{inverse}").starts_with("(Exact|!"));
 }
+
+#[test]
+fn rank_offsets_and_score_count_chars_not_bytes() {
+    let e = engine(
+        "foo",
+        ExactMatchingParam {
+            case: CaseMatching::Ignore,
+            ..Default::default()
+        },
+    );
+    // "éééééfoo/bar": "foo" sits at byte range 10..13, char range 5..8.
+    let item = "éééééfoo/bar".to_string();
+    let res = e.match_item(&item).unwrap();
+    assert_eq!(e.match_rank(&item), Some(res.rank));
+    assert_eq!((res.rank.begin, res.rank.end, res.rank.score), (5, 8, 3));
+    assert_eq!(res.matched_range, MatchRange::from_char_range(5..8));
+
+    // With `--nth` starting after a multi-byte prefix ("世 foo": byte range 4..7 is char 2..5).
+    let ranged = RangedItem {
+        text: "世 foo".to_string(),
+        ranges: vec![(4, 7)],
+    };
+    let res = e.match_item(&ranged).unwrap();
+    assert_eq!(e.match_rank(&ranged), Some(res.rank));
+    assert_eq!((res.rank.begin, res.rank.end, res.rank.score), (2, 5, 3));
+    assert_eq!(res.matched_range, MatchRange::from_char_range(2..5));
+
+    // Case-folded multi-byte char ('K' U+212A is 3 bytes, 1 char) must score the same as 'k'.
+    let k = engine(
+        "k",
+        ExactMatchingParam {
+            case: CaseMatching::Ignore,
+            ..Default::default()
+        },
+    );
+    let ascii = k.match_item(&"k".to_string()).unwrap();
+    let kelvin = k.match_item(&"\u{212a}".to_string()).unwrap();
+    assert_eq!(kelvin.rank.score, ascii.rank.score);
+    assert_eq!((kelvin.rank.begin, kelvin.rank.end), (0, 1));
+}
