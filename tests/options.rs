@@ -846,6 +846,39 @@ insta_test!(opt_null_delimiter_nth, @bytes b"a\0b\0c", &[r"--delimiter", r"\x00"
     @snap;
 });
 
+fn assert_delimiter_splits(cases: &[(&str, &str, &[&str])]) {
+    for (arg, text, expected) in cases {
+        let delimiter = common::insta::parse_options(&["--delimiter", arg]).delimiter;
+        assert_eq!(delimiter.split(text).collect::<Vec<_>>(), *expected, "delimiter {arg}");
+    }
+}
+
+#[test]
+fn opt_delimiter_control_escapes() {
+    assert_delimiter_splits(&[
+        (r"\x00", "a\0b\0c", &["a", "b", "c"]),
+        (r"\t", "a\tb", &["a", "b"]),
+        (r"\n", "a\nb", &["a", "b"]),
+        (r"\r", "a\rb", &["a", "b"]),
+        (r"\x09", "a\tb", &["a", "b"]),
+        (r"\x0a", "a\nb", &["a", "b"]),
+        (r"foo\x00bar", "afoo\0barb", &["a", "b"]),
+        (r"[\t\n ]+", "a \t\nb", &["a", "b"]),
+    ]);
+}
+
+// An escaped regex metacharacter must match literally.
+#[test]
+fn opt_delimiter_escaped_metacharacters() {
+    assert_delimiter_splits(&[
+        (r"\\", r"a\b\c", &["a", "b", "c"]),
+        (r"\x5c", r"a\b", &["a", "b"]),
+        (r"\x2e", "axb.c", &["axb", "c"]),
+        (r"\x7c", "a|b", &["a", "b"]),
+        (r"[\\/]", r"a\b/c", &["a", "b", "c"]),
+    ]);
+}
+
 // --pre-select-file marks items "b" and "c" as selected at startup.
 #[test]
 fn opt_pre_select_file() -> eyre::Result<()> {

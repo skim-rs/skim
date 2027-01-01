@@ -35,10 +35,14 @@ fn parse_min_height_value(s: &str) -> Result<String, String> {
 }
 
 #[cfg(feature = "cli")]
-/// Custom value parser for delimiter that handles escape sequences
+/// Custom value parser for delimiter that tells how to match an invalid regex literally
 fn parse_delimiter_value(s: &str) -> Result<Regex, String> {
-    let unescaped = crate::util::unescape_delimiter(s);
-    Regex::new(&unescaped).map_err(|e| format!("Invalid regex delimiter: {e}"))
+    Regex::new(s).map_err(|e| {
+        format!(
+            "{e}\n\nhint: the delimiter is a regex. To match this text literally, use '{}'",
+            regex::escape(s)
+        )
+    })
 }
 
 /// Custom value parser for border
