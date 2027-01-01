@@ -559,6 +559,27 @@ fn help_flag_exits_zero() {
 }
 
 #[test]
+fn invalid_delimiter_exits_with_hint() {
+    for (delimiter, literal) in [
+        ("\\", r"\\"),
+        (r"\xGG", r"\\xGG"),
+        (r"\x0", r"\\x0"),
+        ("(", r"\("),
+        ("[", r"\["),
+    ] {
+        let (code, stdout, stderr) = run_sk_argv("a", &["--filter", "a", "--delimiter", delimiter], &[]);
+        assert_eq!(code, Some(2), "{delimiter}: {stderr}");
+        assert_eq!(stdout, "", "{delimiter}");
+        assert!(stderr.contains("--delimiter"), "{stderr}");
+        assert!(stderr.contains(&format!("use '{literal}'")), "{stderr}");
+
+        // The suggested delimiter must work.
+        let (code, _, stderr) = run_sk_argv("a", &["--filter", "a", "--delimiter", literal], &[]);
+        assert_eq!(code, Some(0), "{literal}: {stderr}");
+    }
+}
+
+#[test]
 fn invalid_flag_exits_with_error() {
     // An unknown flag makes clap print usage and exit non-zero (main()'s
     // `from_env` error path).
