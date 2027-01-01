@@ -300,6 +300,24 @@ fn filter_mode_inverse_query_checks_every_nth_field() {
 }
 
 #[test]
+fn filter_mode_suffix_anchor_respects_nth() {
+    // A field that is not the last one is followed by a delimiter. A query anchored
+    // with `$` must be checked against the end of the field, not that delimiter.
+    // (options, input, expected output), each run with `--nth 1`.
+    let cases: [(&[&str], &str, &str); 4] = [
+        (&["-f", ".md$"], "a.md b\nb a.md", "a.md b\n"),
+        (&["-f", ".md$", "-d", ","], "a.md,b\nb,a.md", "a.md,b\n"),
+        (&["-f", "^a$"], "a b\nab a", "a b\n"),
+        (&["--regex", "-f", "md$", "-d", ","], "a.md,b\nb,a.md", "a.md,b\n"),
+    ];
+    for (options, input, expected) in cases {
+        let argv = [&["--nth", "1"], options].concat();
+        let (code, stdout, _) = run_sk_argv(input, &argv, &[]);
+        assert_eq!((code, stdout.as_str()), (Some(0), expected), "{options:?}");
+    }
+}
+
+#[test]
 fn filter_mode_no_sort_preserves_input_order() {
     // Workers grab 4096-item chunks from a shared queue, so with enough items
     // each worker processes several chunks and the concatenation order of
