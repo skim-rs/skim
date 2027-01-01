@@ -62,9 +62,15 @@ impl RegexEngine {
         }
 
         let (begin, end) = matched_result?;
-        let score = i32::try_from(end - begin).unwrap_or(i32::MAX);
+        let char_begin = item_text[..begin].chars().count();
+        let char_len = item_text[begin..end].chars().count();
+        let char_end = char_begin + char_len;
+        let score = i32::try_from(char_len).unwrap_or(i32::MAX);
 
-        Some((self.rank_builder.build_rank(score, begin, end, item_text), begin..end))
+        Some((
+            self.rank_builder.build_rank(score, char_begin, char_end, item_text),
+            char_begin..char_end,
+        ))
     }
 }
 
@@ -74,7 +80,7 @@ impl MatchEngine for RegexEngine {
         let (rank, range) = self.rank_and_range(item, &text)?;
         Some(MatchResult {
             rank,
-            matched_range: MatchRange::from_byte_range(&text, range),
+            matched_range: MatchRange::from_char_range(range),
         })
     }
 
@@ -150,5 +156,29 @@ mod tests {
     fn display_shows_pattern() {
         let e = engine("ba.", CaseMatching::Respect);
         assert_eq!(format!("{e}"), "(Regex: ba.)");
+    }
+
+    #[test]
+    fn rank_offsets_and_score_count_chars_not_bytes() {
+        // "éééééfoo/bar": "foo" sits at byte range 10..13, char range 5..8.
+        let e = engine("foo", CaseMatching::Respect);
+        let item = "éééééfoo/bar".to_string();
+        let res = e.match_item(&item).unwrap();
+        assert_eq!(e.match_rank(&item), Some(res.rank));
+        assert_eq!((res.rank.begin, res.rank.end, res.rank.score), (5, 8, 3));
+        assert_eq!(res.matched_range, MatchRange::from_char_range(5..8));
+
+        // A 2-char match covering a multi-byte char ("a世" is 4 bytes, 2 chars) must
+        // score as 2 chars, not 4 bytes.
+        let dot = engine("a.", CaseMatching::Respect);
+        let res = dot.match_item(&"a世".to_string()).unwrap();
+        assert_eq!((res.rank.begin, res.rank.end, res.rank.score), (0, 2, 2));
+        assert_eq!(res.matched_range, MatchRange::from_char_range(0..2));
+
+        // Zero-width match at end of multi-byte string: byte 4..4 is char 2..2.
+        let end = engine("$", CaseMatching::Respect);
+        let res = end.match_item(&"éé".to_string()).unwrap();
+        assert_eq!((res.rank.begin, res.rank.end, res.rank.score), (2, 2, 0));
+        assert_eq!(res.matched_range, MatchRange::default());
     }
 }

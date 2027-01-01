@@ -396,6 +396,54 @@ fn pathname_tiebreak_is_not_broken_by_a_non_ascii_directory() {
 }
 
 #[test]
+fn exact_and_regex_tiebreaks_count_chars_not_bytes() {
+    // In "éééééfoo/bar", "foo" is in the directory at char 5 (byte 10) while "/" is
+    // at char 8 (path_name_offset = 9). ExactEngine and RegexEngine must report char
+    // indices for Rank::begin/end so filename matches ("abc/foo") still rank first.
+    let path_input = "éééééfoo/bar\nabc/foo\n";
+    let ascii_path_input = "eeeeefoo/bar\nabc/foo\n";
+    for args in [
+        &["-f", "foo", "-e", "--scheme", "path"][..],
+        &["-f", "'foo", "--scheme", "path"][..],
+        &["-f", "foo", "--regex", "--scheme", "path"][..],
+    ] {
+        let (code, stdout, stderr) = run_sk_argv(path_input, args, &[]);
+        assert_eq!(code, Some(0), "{args:?}: {stderr}");
+        let (_, ascii_stdout, _) = run_sk_argv(ascii_path_input, args, &[]);
+        assert_eq!(
+            stdout.lines().next(),
+            Some("abc/foo"),
+            "{args:?}: filename match must outrank directory match, got: {stdout:?}"
+        );
+        assert_eq!(ascii_stdout.lines().next(), Some("abc/foo"));
+    }
+
+    // "世a" matches 'a' at char 1 (byte 3); "xxa" matches 'a' at char 2 (byte 2).
+    // Begin and end tiebreaks must rank "世a" before "xxa".
+    for args in [
+        &["-f", "a", "-e", "--tiebreak=begin"][..],
+        &["-f", "a", "-e", "--tiebreak=end"][..],
+        &["-f", "a", "--regex", "--tiebreak=begin"][..],
+        &["-f", "a", "--regex", "--tiebreak=end"][..],
+        &["-f", "y 'a", "--tiebreak=begin"][..],
+    ] {
+        let input = if args[1] == "y 'a" {
+            "世a y\nxxa y\n"
+        } else {
+            "世a\nxxa\n"
+        };
+        let expected_first = input.lines().next();
+        let (code, stdout, stderr) = run_sk_argv(input, args, &[]);
+        assert_eq!(code, Some(0), "{args:?}: {stderr}");
+        assert_eq!(
+            stdout.lines().next(),
+            expected_first,
+            "{args:?}: expected {expected_first:?} first, got: {stdout:?}"
+        );
+    }
+}
+
+#[test]
 fn inverse_term_keeps_the_position_tiebreaks() {
     // `!zzz` excludes nothing here, so it must not change the order either.
     for (input, option, expected) in [
