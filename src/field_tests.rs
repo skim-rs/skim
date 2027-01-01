@@ -170,6 +170,18 @@ fn test_parse_matching_fields() {
     );
 }
 
+#[test]
+fn test_get_field_ranges_leave_out_trailing_delimiter() {
+    let re = Regex::new(",").unwrap();
+    let text = "中,华,人,民,E,F";
+    let fields = [Single(2), Single(-1), LeftInf(3), RightInf(5), Both(3, 4), Single(7)];
+
+    assert_eq!(
+        super::get_field_ranges(&re, text, &fields, false),
+        vec![(4, 7), (18, 19), (0, 11), (16, 19), (8, 15)]
+    );
+}
+
 use super::*;
 
 #[test]

@@ -1,6 +1,6 @@
 //! Skim item helpers
 //! Including the `DefaultSkimItem`
-use crate::field::{FieldRange, parse_matching_fields, parse_transform_fields};
+use crate::field::{FieldRange, get_field_ranges, parse_matching_fields, parse_transform_fields};
 use crate::tui::util::merge_styles;
 use crate::{DisplayContext, MatchRange, SkimItem};
 use ansi_to_tui::IntoText;
@@ -233,7 +233,7 @@ impl DefaultSkimItem {
                 }
                 Some(adjusted_ranges)
             } else {
-                Some(parse_matching_fields(delimiter, text_for_matching, matching_fields))
+                Some(get_field_ranges(delimiter, text_for_matching, matching_fields, false))
             }
         };
 
