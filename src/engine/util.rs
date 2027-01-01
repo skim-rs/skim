@@ -36,6 +36,14 @@ pub(crate) fn normalize(s: &str) -> String {
     s.chars().flat_map(normalized_chars).collect()
 }
 
+/// Length in bytes of `normalize(s)`.
+pub(crate) fn normalized_len(s: &str) -> usize {
+    if s.is_ascii() {
+        return s.len();
+    }
+    s.chars().flat_map(normalized_chars).map(char::len_utf8).sum()
+}
+
 /// Normalize a string and return a mapping from normalized char indices to original char indices.
 ///
 /// Returns (`normalized_string`, mapping) where mapping[i] gives the original char index
