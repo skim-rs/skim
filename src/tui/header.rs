@@ -109,6 +109,10 @@ fn apply_tabstop(text: &str, tabstop: usize) -> String {
             let tab_width = tabstop - (current_width % tabstop);
             result.push_str(&" ".repeat(tab_width));
             current_width += tab_width;
+        } else if ch == '\n' {
+            // Tab stops are relative to the start of each header line
+            result.push(ch);
+            current_width = 0;
         } else {
             result.push(ch);
             current_width += char_display_width(ch);
@@ -265,6 +269,30 @@ mod tests {
         assert_eq!(apply_tabstop("\t", 4), "    ");
         assert_eq!(apply_tabstop("ab\tc", 4), "ab  c");
         assert_eq!(apply_tabstop("noTabs", 8), "noTabs");
+    }
+
+    #[test]
+    fn apply_tabstop_restarts_on_each_line() {
+        // The column of a tab stop does not depend on the previous lines.
+        assert_eq!(apply_tabstop("ab\tc\nd\te", 8), "ab      c\nd       e");
+        assert_eq!(apply_tabstop("abc\n\tx", 4), "abc\n    x");
+    }
+
+    #[test]
+    fn render_aligns_tabs_on_every_header_line() {
+        let options = SkimOptionsBuilder::default()
+            .header("NAME\tSIZE\nfoo\t12")
+            .build()
+            .unwrap();
+        let mut header = header_with(&options);
+        let area = Rect::new(0, 0, 20, 2);
+        let mut buf = Buffer::empty(area);
+        header.render(area, &mut buf);
+        let text = buffer_text(&buf);
+        let mut lines = text.lines();
+        let size = lines.next().unwrap().find("SIZE");
+        assert!(size.is_some(), "{text}");
+        assert_eq!(lines.next().unwrap().find("12"), size, "{text}");
     }
 
     #[test]
